@@ -3019,11 +3019,25 @@
   };
 
   let ttsUnlocked = false;
+  let radioSpeaking = false;
+  let radioSpeakingUntil = 0;
+  let radioLastEndAt = 0;
+  let radioWatchdogTimer = null;
+  let radioCountdownSpoken = false;
+  let radioTireWarnSpoken = false;
+  let radioDmgWarnSpoken = false;
+  let radioLastCornerAt = 0;
+  let radioLastBattleAt = 0;
+  const radioBags = {};
+
   function unlockSpeechSynthesis() {
     if (ttsUnlocked || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     ttsUnlocked = true;
     try {
       window.speechSynthesis.getVoices();
+      window.speechSynthesis.addEventListener?.('voiceschanged', () => {
+        try { window.speechSynthesis.getVoices(); } catch {}
+      });
       const silent = new SpeechSynthesisUtterance('');
       silent.volume = 0;
       window.speechSynthesis.speak(silent);
@@ -3040,13 +3054,44 @@
     return clean && clean.length >= 2 ? clean : 'piloto';
   }
 
-  function pickLine(list) {
-    if (!list.length) return '';
-    const filtered = list.filter((l) => l !== state.radioLastLine);
-    const pool = filtered.length ? filtered : list;
-    const chosen = pool[Math.floor(Math.random() * pool.length)];
+  function pickLine(category, list) {
+    if (!Array.isArray(list) || !list.length) return '';
+    let bag = radioBags[category];
+    if (!bag || !bag.length) {
+      bag = list.map((_, idx) => idx);
+      for (let i = bag.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [bag[i], bag[j]] = [bag[j], bag[i]];
+      }
+      // Avoid immediate repeat across bag refills
+      if (bag.length > 1 && list[bag[bag.length - 1]] === state.radioLastLine) {
+        [bag[0], bag[bag.length - 1]] = [bag[bag.length - 1], bag[0]];
+      }
+      radioBags[category] = bag;
+    }
+    const chosen = list[bag.pop()];
     state.radioLastLine = chosen;
     return chosen.replace(/\{n\}/g, firstPilotWord());
+  }
+
+  function isSpeechBusy(now = Date.now()) {
+    if (radioSpeaking && now < radioSpeakingUntil) return true;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        if (window.speechSynthesis.speaking && now < radioSpeakingUntil) return true;
+      } catch {}
+    }
+    return false;
+  }
+
+  function markSpeechDone() {
+    if (radioWatchdogTimer) {
+      clearTimeout(radioWatchdogTimer);
+      radioWatchdogTimer = null;
+    }
+    radioSpeaking = false;
+    radioSpeakingUntil = 0;
+    radioLastEndAt = Date.now();
   }
 
   function speakPitCrew(rawLine, priority = false) {
@@ -3055,10 +3100,18 @@
     const eng = getEngine();
     if (eng?.audio?.muted) return;
     const now = Date.now();
-    if (!priority && now - state.radioLastAt < 7500) return;
+    if (!priority && (isSpeechBusy(now) || now - radioLastEndAt < 1800)) return;
 
     state.radioLastAt = now;
     playRadioChirp('open');
+
+    const estMs = Math.max(2200, Math.min(7200, line.length * 72 + 900));
+    radioSpeaking = true;
+    radioSpeakingUntil = now + estMs;
+    if (radioWatchdogTimer) clearTimeout(radioWatchdogTimer);
+    radioWatchdogTimer = setTimeout(() => {
+      markSpeechDone();
+    }, estMs + 1200);
 
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
@@ -3073,22 +3126,37 @@
         u.lang = 'es-MX';
       }
       // Subtle human variation in pacing and tone so it never feels robotic
-      u.rate = 0.97 + Math.random() * 0.08;
-      u.pitch = 0.95 + Math.random() * 0.09;
-      u.volume = 0.96;
-      u.onend = () => playRadioChirp('close');
+      u.rate = 1.0 + Math.random() * 0.08;
+      u.pitch = 0.95 + Math.random() * 0.1;
+      u.volume = 0.98;
+      u.onend = () => {
+        playRadioChirp('close');
+        markSpeechDone();
+      };
+      u.onerror = () => {
+        markSpeechDone();
+      };
       setTimeout(() => {
         try {
           if (window.speechSynthesis.paused) window.speechSynthesis.resume();
           window.speechSynthesis.speak(u);
-        } catch {}
-      }, 95);
-    } catch {}
+        } catch {
+          markSpeechDone();
+        }
+      }, 70);
+    } catch {
+      markSpeechDone();
+    }
   }
 
   window.__APEX_SPEAK_PIT__ = (line, priority = false) => speakPitCrew(line, priority);
 
   const RADIO_LINES = {
+    countdown: [
+      'Listos en parrilla, {n}. Respira hondo, ojo al semáforo y sal como un rayo.',
+      'Motor listo, {n}. El equipo en pits está contigo. ¡Concentración máxima!',
+      'Todo preparado, {n}. Confía en tu frenada y ataca desde el metro uno.',
+    ],
     start: [
       '¡Vamos {n}! Confía en tu frenada y sal con todo, creemos en ti.',
       '¡Pista libre, {n}! El equipo está contigo, a marcar el mejor ritmo.',
@@ -3100,12 +3168,44 @@
       '¡Brutal maniobra! Una posición más, mantén esa concentración.',
       '¡Qué pasada, {n}! Todo el muro de pits se acaba de levantar.',
       '¡Impresionante, {n}! Así se adelanta cuando se tiene hambre de podio.',
+      '¡Uno menos, {n}! No sueltes el acelerador, ve por el siguiente.',
     ],
     lostPos: [
       'Tranquilo {n}, cabeza fría. Busca el rebufo y la recuperas en la siguiente.',
       'Sin presión, todavía tienes pista de sobra para volver al frente.',
       'Respira y limpia tu trazada, {n}. Tu ritmo es fuerte, tú puedes.',
       'Que no te saque de foco. Frena preciso y ataca en la próxima curva.',
+    ],
+    battleAhead: [
+      '¡Lo tienes a tiro, {n}! Busca el rebufo y ataca en la frenada.',
+      'Rival justo delante, {n}. Prepara una buena salida y pásalo limpio.',
+      'Estás recortando muy rápido. Aguanta el interior y te lo comes en el ápice.',
+      '¡Ese kart ya es tuyo, {n}! Mantén la presión y fuerza el error.',
+    ],
+    battleBehind: [
+      'Rival pegado atrás, {n}. Protege el interior y acelera pronto en la salida.',
+      'Ojo atrás que te buscan el rebufo. Mantén tu línea limpia y tranquila.',
+      'No te pongas nervioso con la presión, {n}. Tienes mejor ritmo, sigue igual.',
+      'Cierra el vértice en la curva lenta y no le dejes hueco.',
+    ],
+    draft: [
+      '¡Buen rebufo, {n}! Gana velocidad y sal por el lado libre.',
+      'Pegado al alerón, aprovecha la succión y tira a fondo.',
+    ],
+    fastStraight: [
+      '¡A tope en la recta, {n}! Prepara la referencia de frenada con calma.',
+      '¡Motor cantando fino! Qué velocidad llevas en este sector.',
+      'Recta limpia, aprovecha cada milímetro del asfalto.',
+    ],
+    cornerAhead: [
+      'Curva cerrada adelante. Frena recto, busca el vértice y abre en la salida.',
+      'Ojo a la frenada que viene curva fuerte. Suave con el volante, {n}.',
+      'Curva técnica ahora. Sacrifica la entrada para salir como un cohete.',
+    ],
+    lapStart: [
+      '¡Vuelta nueva, {n}! A mejorar cada parcial, vas encendido.',
+      'Buena vuelta cerrada, {n}. Ahora a empujar un poquito más en cada curva.',
+      'Paso firme por meta. Mantén el ritmo constante, estás volando.',
     ],
     offTrack: [
       'Con calma al volver al asfalto, {n}. Cuidamos las gomas y volvemos a empujar.',
@@ -3152,6 +3252,12 @@
       '¡Ánimo, {n}! La constancia gana campeonatos, mantén las manos suaves.',
       'Están rodando rápido, pero tú tienes el corazón y la trazada para superarlos.',
       '¡Sigue empujando, {n}! Confiamos cien por ciento en tu manejo.',
+      'Vas con un flow increíble, {n}. Mantén esa trazada limpia.',
+      'Tu ritmo de carrera es brutal. No te guardes nada en el siguiente sector.',
+      'Excelente trabajo con el acelerador, la salida de curva se ve potentísima.',
+      'Aquí en el muro estamos vibrando contigo, {n}. ¡A por todas!',
+      'Cada metro que trazas fino te acerca al podio. Sigue enfocado.',
+      'Buen control de neumáticos, {n}. Tienes kart de sobra para rematar fuerte.',
     ],
   };
 
@@ -3163,29 +3269,77 @@
     return idx >= 0 ? idx + 1 : 1;
   }
 
-  function updatePitRadio(eng, inRace) {
+  function scanNearbyRivals(eng, st) {
+    const karts = eng?.karts;
+    if (!Array.isArray(karts) || karts.length < 2) return { aheadDist: 999, behindDist: 999 };
+    const fwdX = Math.sin(st.heading || 0);
+    const fwdZ = Math.cos(st.heading || 0);
+    const rgtX = -Math.cos(st.heading || 0);
+    const rgtZ = Math.sin(st.heading || 0);
+    let aheadDist = 999;
+    let behindDist = 999;
+    for (let i = 0; i < karts.length; i++) {
+      const ks = karts[i]?.state;
+      if (!ks || ks === st || ks.isPlayer) continue;
+      if (Math.abs((ks.pos?.y || 0) - (st.pos?.y || 0)) > 2) continue;
+      const dx = (ks.pos?.x || 0) - (st.pos?.x || 0);
+      const dz = (ks.pos?.z || 0) - (st.pos?.z || 0);
+      const fwd = dx * fwdX + dz * fwdZ;
+      const lat = Math.abs(dx * rgtX + dz * rgtZ);
+      if (lat > 5.5) continue;
+      if (fwd > 1.2 && fwd < aheadDist) aheadDist = fwd;
+      if (fwd < -1.2 && -fwd < behindDist) behindDist = -fwd;
+    }
+    return { aheadDist, behindDist };
+  }
+
+  function upcomingCurveAhead(eng, st) {
+    const samples = eng?.trackBuild?.trackData?.samples;
+    if (!Array.isArray(samples) || !samples.length) return 0;
+    const n = samples.length;
+    const idx = ((st.sampleIndex || 0) % n + n) % n;
+    let maxC = 0;
+    for (let k = 6; k <= 16; k++) {
+      const ab = Math.abs(samples[(idx + k) % n]?.curvature || 0);
+      if (ab > maxC) maxC = ab;
+    }
+    return maxC;
+  }
+
+  function updatePitRadio(eng, activeRace) {
     if (!eng) return;
     const phase = eng.phase || '';
     const prevPhase = state.radioPrevPhase;
     state.radioPrevPhase = phase;
+    const now = Date.now();
+
+    // Keep Chrome speechSynthesis alive if paused mid-utterance
+    if (radioSpeaking && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+      } catch {}
+    }
 
     if (phase === 'finished' && prevPhase === 'racing') {
       const pos = getPlayerRacePosition(eng);
       const isPractice = eng.settings?.mode === 'timeTrial';
       if (isPractice) {
-        speakPitCrew(pickLine(RADIO_LINES.finishPodium), true);
+        speakPitCrew(pickLine('finishPodium', RADIO_LINES.finishPodium), true);
       } else if (pos === 1) {
-        speakPitCrew(pickLine(RADIO_LINES.finishWin), true);
+        speakPitCrew(pickLine('finishWin', RADIO_LINES.finishWin), true);
       } else if (pos <= 3) {
-        speakPitCrew(pickLine(RADIO_LINES.finishPodium), true);
+        speakPitCrew(pickLine('finishPodium', RADIO_LINES.finishPodium), true);
       } else {
-        speakPitCrew(pickLine(RADIO_LINES.finishOther), true);
+        speakPitCrew(pickLine('finishOther', RADIO_LINES.finishOther), true);
       }
       return;
     }
 
-    if (!inRace) {
+    if (!activeRace) {
       state.radioOffTrackSince = 0;
+      if (phase === 'menu' || phase === 'idle') {
+        radioCountdownSpoken = false;
+      }
       return;
     }
 
@@ -3193,53 +3347,70 @@
     const st = player?.state;
     if (!st) return;
 
-    const now = Date.now();
     const pos = getPlayerRacePosition(eng);
     const lap = st.lap || 1;
     const totalLaps = eng.settings?.laps || 3;
     const best = Number(st.bestLapMs) || 0;
     const isPractice = eng.settings?.mode === 'timeTrial';
 
+    if (phase === 'countdown') {
+      if (!radioCountdownSpoken) {
+        radioCountdownSpoken = true;
+        radioTireWarnSpoken = false;
+        radioDmgWarnSpoken = false;
+        speakPitCrew(pickLine('countdown', RADIO_LINES.countdown), true);
+      }
+      return;
+    }
+
     if (phase === 'racing' && prevPhase !== 'racing') {
       state.radioPrevPos = pos;
       state.radioPrevLap = lap;
       state.radioPrevBest = best;
       state.radioFinalLapSpoken = false;
-      state.radioNextIntervalMs = 15000 + Math.floor(Math.random() * 5000);
-      state.radioLastAt = now - 1500;
-      speakPitCrew(pickLine(RADIO_LINES.start), true);
+      radioCountdownSpoken = false;
+      radioTireWarnSpoken = false;
+      radioDmgWarnSpoken = false;
+      radioLastCornerAt = now;
+      radioLastBattleAt = now;
+      state.radioNextIntervalMs = 4200 + Math.floor(Math.random() * 2200);
+      speakPitCrew(pickLine('start', RADIO_LINES.start), true);
       return;
     }
 
     if (phase !== 'racing') return;
 
-    // Personal best lap
+    // Personal best lap (high priority event)
     if (best > 0 && best !== state.radioPrevBest && state.radioPrevBest >= 0) {
       const improved = state.radioPrevBest === 0 || best < state.radioPrevBest;
       state.radioPrevBest = best;
       if (improved && lap > 1) {
-        speakPitCrew(pickLine(RADIO_LINES.bestLap), false);
+        speakPitCrew(pickLine('bestLap', RADIO_LINES.bestLap), false);
         return;
       }
     }
 
-    // Final lap
-    if (!isPractice && lap === totalLaps && totalLaps > 1 && !state.radioFinalLapSpoken && lap !== state.radioPrevLap) {
-      state.radioFinalLapSpoken = true;
+    // Lap transitions: Final lap or encouraging new lap callout
+    if (lap !== state.radioPrevLap && lap > state.radioPrevLap) {
       state.radioPrevLap = lap;
-      speakPitCrew(pickLine(RADIO_LINES.finalLap), true);
+      if (!isPractice && lap === totalLaps && totalLaps > 1 && !state.radioFinalLapSpoken) {
+        state.radioFinalLapSpoken = true;
+        speakPitCrew(pickLine('finalLap', RADIO_LINES.finalLap), true);
+        return;
+      }
+      speakPitCrew(pickLine('lapStart', RADIO_LINES.lapStart), false);
       return;
     }
     state.radioPrevLap = lap;
 
-    // Overtake / lost position (only in race mode with >= 2 karts)
+    // Overtake / lost position (race mode with >= 2 karts)
     if (!isPractice && (eng.karts?.length || 0) >= 2 && state.radioPrevPos > 0 && pos !== state.radioPrevPos) {
       const gained = pos < state.radioPrevPos;
       state.radioPrevPos = pos;
       if (gained && pos === 1) {
-        speakPitCrew(pickLine(RADIO_LINES.leader), false);
+        speakPitCrew(pickLine('leader', RADIO_LINES.leader), false);
       } else {
-        speakPitCrew(pickLine(gained ? RADIO_LINES.overtake : RADIO_LINES.lostPos), false);
+        speakPitCrew(pickLine(gained ? 'overtake' : 'lostPos', gained ? RADIO_LINES.overtake : RADIO_LINES.lostPos), false);
       }
       return;
     }
@@ -3248,19 +3419,55 @@
     // Off-track gentle coaching
     if (st.surface && st.surface !== 'asphalt' && st.surface !== 'kerb') {
       if (!state.radioOffTrackSince) state.radioOffTrackSince = now;
-      else if (now - state.radioOffTrackSince > 2200) {
-        state.radioOffTrackSince = now + 8000;
-        speakPitCrew(pickLine(RADIO_LINES.offTrack), false);
+      else if (now - state.radioOffTrackSince > 1900) {
+        state.radioOffTrackSince = now + 7000;
+        speakPitCrew(pickLine('offTrack', RADIO_LINES.offTrack), false);
         return;
       }
     } else {
       state.radioOffTrackSince = 0;
     }
 
-    // Periodic motivational check-ins from the pit wall
-    if (now - state.radioLastAt >= state.radioNextIntervalMs) {
-      state.radioNextIntervalMs = 18000 + Math.floor(Math.random() * 8000);
-      speakPitCrew(pickLine(RADIO_LINES.motivate), false);
+    // Tire wear / damage motivating reminders
+    if (!radioTireWarnSpoken && typeof st.tireWear === 'number' && st.tireWear <= 45) {
+      radioTireWarnSpoken = true;
+      speakPitCrew(`Cuida un poco las gomas al trazar, ${firstPilotWord()}. Todavía tienes ritmo de sobra para rematar.`, false);
+      return;
+    }
+    if (!radioDmgWarnSpoken && typeof st.damage === 'number' && st.damage <= 60) {
+      radioDmgWarnSpoken = true;
+      speakPitCrew(`Cabeza fría tras los toques, ${firstPilotWord()}. El kart sigue fuerte, no te rindas.`, false);
+      return;
+    }
+
+    // Continuous lively pit-wall commentary: speak cleanly 4-6.5s after previous utterance ends!
+    if (isSpeechBusy(now)) return;
+    if (now - radioLastEndAt < state.radioNextIntervalMs) return;
+
+    state.radioNextIntervalMs = 4200 + Math.floor(Math.random() * 2400);
+
+    // Choose the most exciting live racing context
+    const rivals = scanNearbyRivals(eng, st);
+    const curve = upcomingCurveAhead(eng, st);
+
+    if (st.drafting && now - radioLastBattleAt > 9000) {
+      radioLastBattleAt = now;
+      speakPitCrew(pickLine('draft', RADIO_LINES.draft), false);
+    } else if (!isPractice && rivals.aheadDist < 12.5 && now - radioLastBattleAt > 8500) {
+      radioLastBattleAt = now;
+      speakPitCrew(pickLine('battleAhead', RADIO_LINES.battleAhead), false);
+    } else if (!isPractice && rivals.behindDist < 10.5 && now - radioLastBattleAt > 9000) {
+      radioLastBattleAt = now;
+      speakPitCrew(pickLine('battleBehind', RADIO_LINES.battleBehind), false);
+    } else if (curve > 0.036 && (st.speedMs || 0) > 13 && now - radioLastCornerAt > 14000) {
+      radioLastCornerAt = now;
+      speakPitCrew(pickLine('cornerAhead', RADIO_LINES.cornerAhead), false);
+    } else if ((st.speedMs || 0) >= 17.8 && Math.random() < 0.35) {
+      speakPitCrew(pickLine('fastStraight', RADIO_LINES.fastStraight), false);
+    } else if (!isPractice && pos === 1 && Math.random() < 0.4) {
+      speakPitCrew(pickLine('leader', RADIO_LINES.leader), false);
+    } else {
+      speakPitCrew(pickLine('motivate', RADIO_LINES.motivate), false);
     }
   }
 
@@ -3273,23 +3480,23 @@
       const micBtn = document.getElementById('apex-online-mic-btn');
       const welcome = document.getElementById('pantalla-usuario');
       const welcomeOpen = welcome && welcome.style.display !== 'none';
-      if (!hud) return;
-      const inRace = !isPortrait() && eng && (eng.phase === 'racing' || eng.phase === 'countdown') && !welcomeOpen && !state.openModal;
-      hud.classList.toggle('visible', !!inRace);
+      const activeRace = !!(eng && (eng.phase === 'racing' || eng.phase === 'countdown') && !welcomeOpen && !state.openModal);
+      const inRaceHud = !isPortrait() && activeRace;
+      if (hud) hud.classList.toggle('visible', inRaceHud);
       const vig = document.getElementById('apex-cine-vignette');
-      if (vig) vig.classList.toggle('visible', !!inRace);
+      if (vig) vig.classList.toggle('visible', inRaceHud);
       if (micBtn) {
-        const showMic = !!inRace && Boolean(eng?.isOnlineRace && state.onlineRoom);
+        const showMic = inRaceHud && Boolean(eng?.isOnlineRace && state.onlineRoom);
         micBtn.classList.toggle('visible', showMic);
       }
-      if (!inRace && eng?.touchControls) {
+      if (!inRaceHud && eng?.touchControls) {
         eng.touchControls.left = false;
         eng.touchControls.right = false;
         eng.touchControls.throttle = false;
         eng.touchControls.brake = false;
         eng.touchControls.steerAnalog = 0;
       }
-      updatePitRadio(eng, inRace);
+      updatePitRadio(eng, activeRace);
     }, 180);
   }
 
