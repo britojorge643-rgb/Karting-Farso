@@ -2984,20 +2984,25 @@
     } catch {}
   }
 
-  function pickNaturalSpanishVoice() {
+  const failedRadioVoices = new Set();
+
+  function pickNaturalSpanishVoice(preferFallback = false) {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
     const voices = window.speechSynthesis.getVoices() || [];
-    const es = voices.filter((v) => /^es/i.test(v.lang || ''));
+    const es = voices.filter((v) => /^es/i.test(v.lang || '') && !failedRadioVoices.has(v.name || ''));
     if (!es.length) return null;
     const score = (v) => {
       let s = 0;
       const n = String(v.name || '').toLowerCase();
       const l = String(v.lang || '').toLowerCase();
-      if (/natural|neural|online|premium|enhanced|wavenet|multilingual/i.test(n)) s += 55;
-      if (/google|microsoft|paulina|m[oó]nica|jorge|diego|sabina|helena|dalia|alonso|camila|luc[ií]a|mateo|valentina|carlos|sof[ií]a|juan/i.test(n)) s += 24;
-      if (v.localService === false) s += 14;
-      if (/es[-_](mx|es|us|co|ar|cl)/i.test(l)) s += 8;
-      if (/espeak|festival|compact|pico|flite/i.test(n)) s -= 60;
+      // Prefer reliable local voices first so mobile/iframe WebViews never hang silently on network TTS
+      if (v.localService === true) s += 45;
+      else if (preferFallback) s -= 25;
+      if (/natural|neural|premium|enhanced|multilingual/i.test(n)) s += 26;
+      if (/microsoft|google|paulina|m[oó]nica|jorge|diego|sabina|helena|dalia|alonso|camila|luc[ií]a|mateo|valentina|carlos|sof[ií]a|juan|isabela|rosa/i.test(n)) s += 20;
+      if (/es[-_](mx|es|us|co|ar|cl)/i.test(l)) s += 10;
+      if (/online/i.test(n) && v.localService === false) s -= 15;
+      if (/espeak|festival|pico|flite/i.test(n)) s -= 40;
       return s;
     };
     es.sort((a, b) => score(b) - score(a));
@@ -3020,9 +3025,11 @@
 
   let ttsUnlocked = false;
   let radioSpeaking = false;
+  let radioSpeakingStartedAt = 0;
   let radioSpeakingUntil = 0;
   let radioLastEndAt = 0;
   let radioWatchdogTimer = null;
+  let radioStartWatchdog = null;
   let radioCountdownSpoken = false;
   let radioTireWarnSpoken = false;
   let radioDmgWarnSpoken = false;
@@ -3031,21 +3038,25 @@
   const radioBags = {};
 
   function unlockSpeechSynthesis() {
-    if (ttsUnlocked || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    ttsUnlocked = true;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
+      // Never speak an empty '' utterance (that wedges Chromium/Safari TTS queues!).
+      // Calling getVoices() + resume() + unlocking Web Audio inside the gesture is safe and reliable.
       window.speechSynthesis.getVoices();
-      window.speechSynthesis.addEventListener?.('voiceschanged', () => {
-        try { window.speechSynthesis.getVoices(); } catch {}
-      });
-      const silent = new SpeechSynthesisUtterance('');
-      silent.volume = 0;
-      window.speechSynthesis.speak(silent);
+      if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+      const ctx = getRadioAudioCtx();
+      if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
+      if (!ttsUnlocked) {
+        ttsUnlocked = true;
+        window.speechSynthesis.addEventListener?.('voiceschanged', () => {
+          try { window.speechSynthesis.getVoices(); } catch {}
+        });
+      }
     } catch {}
   }
   if (typeof window !== 'undefined') {
     ['pointerdown', 'touchstart', 'click'].forEach((evt) => {
-      window.addEventListener(evt, unlockSpeechSynthesis, { once: true, passive: true });
+      window.addEventListener(evt, unlockSpeechSynthesis, { passive: true });
     });
   }
 
@@ -3063,7 +3074,6 @@
         const j = Math.floor(Math.random() * (i + 1));
         [bag[i], bag[j]] = [bag[j], bag[i]];
       }
-      // Avoid immediate repeat across bag refills
       if (bag.length > 1 && list[bag[bag.length - 1]] === state.radioLastLine) {
         [bag[0], bag[bag.length - 1]] = [bag[bag.length - 1], bag[0]];
       }
@@ -3078,78 +3088,130 @@
     if (radioSpeaking && now < radioSpeakingUntil) return true;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
-        if (window.speechSynthesis.speaking && now < radioSpeakingUntil) return true;
+        if ((window.speechSynthesis.speaking || window.speechSynthesis.pending) && now < radioSpeakingUntil) return true;
       } catch {}
     }
     return false;
   }
 
-  function markSpeechDone() {
+  function clearRadioTimers() {
     if (radioWatchdogTimer) {
       clearTimeout(radioWatchdogTimer);
       radioWatchdogTimer = null;
     }
+    if (radioStartWatchdog) {
+      clearTimeout(radioStartWatchdog);
+      radioStartWatchdog = null;
+    }
+  }
+
+  function markSpeechDone() {
+    clearRadioTimers();
     radioSpeaking = false;
     radioSpeakingUntil = 0;
     radioLastEndAt = Date.now();
   }
 
-  function speakPitCrew(rawLine, priority = false) {
-    const line = String(rawLine || '').trim();
-    if (!line) return;
-    const eng = getEngine();
-    if (eng?.audio?.muted) return;
-    const now = Date.now();
-    if (!priority && (isSpeechBusy(now) || now - radioLastEndAt < 1800)) return;
-
-    state.radioLastAt = now;
-    playRadioChirp('open');
-
-    const estMs = Math.max(2200, Math.min(7200, line.length * 72 + 900));
-    radioSpeaking = true;
-    radioSpeakingUntil = now + estMs;
-    if (radioWatchdogTimer) clearTimeout(radioWatchdogTimer);
-    radioWatchdogTimer = setTimeout(() => {
+  function dispatchUtterance(line, attemptFallback = false) {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       markSpeechDone();
-    }, estMs + 1200);
-
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      return;
+    }
+    const now = Date.now();
     try {
       if (window.speechSynthesis.paused) window.speechSynthesis.resume();
-      if (priority) window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(line);
-      const voice = pickNaturalSpanishVoice();
+      const voice = attemptFallback ? null : pickNaturalSpanishVoice(false);
       if (voice) {
         u.voice = voice;
-        u.lang = voice.lang || 'es-MX';
+        u.lang = voice.lang || 'es-ES';
       } else {
+        // Fallback to browser/OS default Spanish voice with explicit lang tag
         u.lang = 'es-MX';
       }
-      // Subtle human variation in pacing and tone so it never feels robotic
-      u.rate = 1.0 + Math.random() * 0.08;
-      u.pitch = 0.95 + Math.random() * 0.1;
-      u.volume = 0.98;
+      u.rate = 0.99 + Math.random() * 0.06;
+      u.pitch = 0.96 + Math.random() * 0.08;
+      u.volume = 1;
+
+      let started = false;
+      const chosenVoiceName = voice?.name || '';
+
+      u.onstart = () => {
+        started = true;
+        if (radioStartWatchdog) {
+          clearTimeout(radioStartWatchdog);
+          radioStartWatchdog = null;
+        }
+      };
       u.onend = () => {
         playRadioChirp('close');
         markSpeechDone();
       };
-      u.onerror = () => {
+      u.onerror = (ev) => {
+        if (!attemptFallback && chosenVoiceName && ev?.error !== 'canceled' && ev?.error !== 'interrupted') {
+          failedRadioVoices.add(chosenVoiceName);
+          clearRadioTimers();
+          try { window.speechSynthesis.cancel(); } catch {}
+          dispatchUtterance(line, true);
+          return;
+        }
         markSpeechDone();
       };
-      setTimeout(() => {
-        try {
-          if (window.speechSynthesis.paused) window.speechSynthesis.resume();
-          window.speechSynthesis.speak(u);
-        } catch {
-          markSpeechDone();
-        }
-      }, 70);
+
+      const estMs = Math.max(2200, Math.min(7200, line.length * 76 + 1100));
+      radioSpeaking = true;
+      radioSpeakingStartedAt = now;
+      radioSpeakingUntil = now + estMs;
+      if (radioWatchdogTimer) clearTimeout(radioWatchdogTimer);
+      radioWatchdogTimer = setTimeout(() => {
+        markSpeechDone();
+      }, estMs + 1400);
+
+      // If selected voice never fires onstart within 1100ms, fall back once to OS default Spanish voice
+      if (radioStartWatchdog) clearTimeout(radioStartWatchdog);
+      if (!attemptFallback && chosenVoiceName) {
+        radioStartWatchdog = setTimeout(() => {
+          if (!started && radioSpeaking) {
+            failedRadioVoices.add(chosenVoiceName);
+            try { window.speechSynthesis.cancel(); } catch {}
+            dispatchUtterance(line, true);
+          }
+        }, 1100);
+      }
+
+      // Speak synchronously (no setTimeout!) so gesture/autoplay permissions stay intact
+      window.speechSynthesis.speak(u);
     } catch {
       markSpeechDone();
     }
   }
 
-  window.__APEX_SPEAK_PIT__ = (line, priority = false) => speakPitCrew(line, priority);
+  function speakPitCrew(rawLine, priority = false, immediate = false) {
+    const line = String(rawLine || '').trim();
+    if (!line) return;
+    const eng = getEngine();
+    if (eng?.audio?.muted) return;
+    const now = Date.now();
+
+    if (!priority && (isSpeechBusy(now) || now - radioLastEndAt < 1800)) return;
+    // Avoid cancelling an utterance that literally just began a moment ago (causes Chromium silent lock!)
+    if (priority && !immediate && radioSpeaking && now - radioSpeakingStartedAt < 1400) return;
+
+    state.radioLastAt = now;
+    playRadioChirp('open');
+
+    if (priority && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+          window.speechSynthesis.cancel();
+        }
+      } catch {}
+    }
+
+    dispatchUtterance(line, false);
+  }
+
+  window.__APEX_SPEAK_PIT__ = (line, priority = false, immediate = false) => speakPitCrew(line, priority, immediate);
 
   const RADIO_LINES = {
     countdown: [
