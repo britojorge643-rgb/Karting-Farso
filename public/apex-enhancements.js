@@ -5222,6 +5222,7 @@
     if (repeatX !== undefined && repeatY !== undefined && tex.repeat?.set) {
       tex.repeat.set(repeatX, repeatY);
     }
+    if (tex.source) tex.source.needsUpdate = true;
     tex.needsUpdate = true;
   }
 
@@ -5945,7 +5946,7 @@
       }
     }
 
-    // Shared high-detail wheel textures (cached on eng)
+    // Shared high-detail wheel & livery texture cache on eng (zero GPU leaks across races/rebuilds!)
     if (!eng.__apexWheelTex) {
       const swTex = new ctors.CanvasTexture(createDetailedTireSidewallCanvas());
       applySmoothTexSettings(swTex, maxAniso, true, 1, 1);
@@ -5954,17 +5955,29 @@
       applySmoothTexSettings(trTex, maxAniso, true, 1, 2);
       eng.__apexWheelTex = { swTex, trTex };
     }
+    if (!eng.__apexKartTexCache) eng.__apexKartTexCache = new Map();
+    const liveryKey = `${primaryRgb.r},${primaryRgb.g},${primaryRgb.b}|${accentRgb.r},${accentRgb.g},${accentRgb.b}`;
+    let cachedLivery = eng.__apexKartTexCache.get(liveryKey);
+    if (!cachedLivery) {
+      const bodyTexNew = new ctors.CanvasTexture(createKartBodyStripeCanvas(primaryRgb, accentRgb));
+      applySmoothTexSettings(bodyTexNew, maxAniso, true, 1, 1);
+      const suitTexNew = new ctors.CanvasTexture(createRacingSuitCanvas(primaryRgb, accentRgb));
+      applySmoothTexSettings(suitTexNew, maxAniso, true, 1, 1);
+      const helmetTexNew = new ctors.CanvasTexture(createAeroHelmetCanvas(primaryRgb, accentRgb));
+      applySmoothTexSettings(helmetTexNew, maxAniso, true, 1, 1);
+      cachedLivery = { bodyTex: bodyTexNew, suitTex: suitTexNew, helmetTex: helmetTexNew };
+      eng.__apexKartTexCache.set(liveryKey, cachedLivery);
+    }
 
-    const bodyTex = new ctors.CanvasTexture(createKartBodyStripeCanvas(primaryRgb, accentRgb));
-    applySmoothTexSettings(bodyTex, maxAniso, true, 1, 1);
+    const bodyTex = cachedLivery.bodyTex;
     const bodyMat = new ctors.PhysMat({
       color: 0xffffff,
       map: bodyTex,
-      metalness: 0.28,
-      roughness: 0.22,
-      clearcoat: 0.92,
-      clearcoatRoughness: 0.08,
-      envMapIntensity: 1.55,
+      metalness: 0.26,
+      roughness: 0.24,
+      clearcoat: 0.88,
+      clearcoatRoughness: 0.09,
+      envMapIntensity: 1.32,
       side: 2,
     });
     const bodyDarkMat = new ctors.StdMat({
@@ -6228,9 +6241,8 @@
 
     tilt.add(aeroGroup);
 
-    // 4. UPGRADE DRIVER SUIT (white chest panel, yellow/accent stripes, sponsor patches) & AERO HELMET
-    const suitTex = new ctors.CanvasTexture(createRacingSuitCanvas(primaryRgb, accentRgb));
-    applySmoothTexSettings(suitTex, maxAniso, true, 1, 1);
+    // 4. UPGRADE DRIVER SUIT (cached per livery — zero GPU leaks!) & AERO HELMET
+    const suitTex = cachedLivery.suitTex;
 
     tilt.traverse((obj) => {
       if (!obj.isMesh || !obj.material) return;
@@ -6239,9 +6251,10 @@
       if (m.isMeshPhysicalMaterial && typeof m.sheen === 'number' && m.sheen > 0.2) {
         m.color.setHex(0xffffff);
         m.map = suitTex;
-        m.roughness = 0.72;
-        m.metalness = 0.04;
-        m.sheen = 0.28;
+        m.roughness = 0.76;
+        m.metalness = 0.03;
+        m.sheen = 0.24;
+        m.envMapIntensity = 0.65;
         m.needsUpdate = true;
       }
       // Driver gloves (hands spheres near steering wheel) -> crisp white/light-grey racing gloves
@@ -6254,24 +6267,23 @@
 
     // Upgrade aerodynamic helmet inside driverHeadGroup
     if (visual.driverHeadGroup) {
-      const helmetTex = new ctors.CanvasTexture(createAeroHelmetCanvas(primaryRgb, accentRgb));
-      applySmoothTexSettings(helmetTex, maxAniso, true, 1, 1);
+      const helmetTex = cachedLivery.helmetTex;
       const helmetMat = new ctors.PhysMat({
         color: 0xffffff,
         map: helmetTex,
-        metalness: 0.24,
-        roughness: 0.14,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.05,
-        envMapIntensity: 1.65,
+        metalness: 0.22,
+        roughness: 0.16,
+        clearcoat: 0.92,
+        clearcoatRoughness: 0.06,
+        envMapIntensity: 1.38,
       });
       const visorMat = new ctors.PhysMat({
         color: 0x0b0e14,
         metalness: 0.85,
         roughness: 0.06,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.03,
-        envMapIntensity: 2.0,
+        clearcoat: 0.95,
+        clearcoatRoughness: 0.04,
+        envMapIntensity: 1.75,
         side: 2,
       });
       for (const ch of visual.driverHeadGroup.children) {
@@ -6304,7 +6316,7 @@
     if (!eng?.scene || !eng?.renderer) return;
     upgradeAsphaltTextures(eng);
 
-    const maxAniso = Math.min(eng.renderer.capabilities?.getMaxAnisotropy?.() || 4, 16);
+    const maxAniso = Math.min(eng.renderer.capabilities?.getMaxAnisotropy?.() || 4, 8);
     const texSlots = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'bumpMap', 'emissiveMap'];
     const visitedMats = new Set();
 
@@ -6315,10 +6327,12 @@
         if (!m || visitedMats.has(m)) continue;
         visitedMats.add(m);
 
-        // Max anisotropic filtering + smooth trilinear mipmaps on every texture
+        // Max anisotropic filtering + smooth trilinear mipmaps on valid loaded textures only
         for (const slot of texSlots) {
           const tex = m[slot];
-          if (!tex) continue;
+          if (!tex || !tex.image) continue;
+          const imgW = tex.image.width || tex.image.naturalWidth || 0;
+          if (!imgW) continue;
           if (typeof tex.anisotropy === 'number' && tex.anisotropy < maxAniso) {
             tex.anisotropy = maxAniso;
             tex.needsUpdate = true;
@@ -6332,39 +6346,48 @@
 
         if (!m.isMeshStandardMaterial && !m.isMeshPhysicalMaterial) continue;
         const isAsphalt = m.map && eng.textures?.asphaltMap && m.map === eng.textures.asphaltMap;
+        const isTerrain = m.map && eng.textures?.grassMap && m.map === eng.textures.grassMap;
+        const isConcrete = m.map && eng.textures?.concreteMap && m.map === eng.textures.concreteMap;
+        const isFabric = m.isMeshPhysicalMaterial && typeof m.sheen === 'number' && m.sheen > 0.15;
+        const isWater = typeof m.customProgramCacheKey === 'function' && String(m.customProgramCacheKey()).includes('water');
         const metal = typeof m.metalness === 'number' ? m.metalness : 0;
         const rough = typeof m.roughness === 'number' ? m.roughness : 0.5;
         let dirty = false;
 
         if (isAsphalt) {
-          // Real motorsport tarmac: soft subtle normal relief (NEVER harsh pixelated noise!)
-          m.roughness = 0.90;
+          // Real motorsport tarmac: soft subtle normal relief, glare-free satin groove
+          m.roughness = 0.88;
           m.metalness = 0.04;
-          m.envMapIntensity = 0.92;
+          m.envMapIntensity = 0.78;
           if (m.normalScale && typeof m.normalScale.set === 'function') {
-            m.normalScale.set(0.55, 0.55);
+            m.normalScale.set(0.58, 0.58);
           }
           dirty = true;
+        } else if (isTerrain || isConcrete) {
+          // Prevent sunlit grass/concrete bridges from blowing out to white
+          m.envMapIntensity = Math.min(m.envMapIntensity || 1, 0.42);
+          dirty = true;
+        } else if (isFabric || isWater) {
+          // Preserve fabric matte look & natural water reflections (never overwrite with car clearcoat!)
+          continue;
         } else if (metal >= 0.65) {
           // Polished metals: exhausts, rims, chassis tubing, axles
-          m.envMapIntensity = Math.max(m.envMapIntensity || 1, 1.85);
+          m.envMapIntensity = Math.min(Math.max(m.envMapIntensity || 1, 1.45), 1.75);
           if (rough > 0.32) { m.roughness = 0.26; dirty = true; }
-        } else if (m.isMeshPhysicalMaterial || (metal >= 0.08 && rough <= 0.42)) {
-          // Glossy painted fiberglass bodywork & racing helmets
-          m.envMapIntensity = Math.max(m.envMapIntensity || 1, 1.62);
-          if (m.isMeshPhysicalMaterial) {
-            m.clearcoat = 0.96;
-            m.clearcoatRoughness = Math.min(m.clearcoatRoughness ?? 0.08, 0.08);
-          }
+        } else if (m.isMeshPhysicalMaterial && rough <= 0.38) {
+          // Glossy painted fiberglass bodywork & racing helmets only
+          m.envMapIntensity = Math.min(Math.max(m.envMapIntensity || 1, 1.25), 1.45);
+          m.clearcoat = Math.min(m.clearcoat ?? 0.88, 0.92);
+          m.clearcoatRoughness = Math.min(m.clearcoatRoughness ?? 0.08, 0.08);
           dirty = true;
         } else if (rough >= 0.80) {
           // Matte rubber tires, gravel, grass — kill plastic shine so glossy kart pops
           m.envMapIntensity = Math.min(m.envMapIntensity || 1, 0.32);
         } else if (m.normalMap || m.bumpMap) {
           // Kerbs & barriers: clean moderate relief
-          m.envMapIntensity = Math.max(m.envMapIntensity || 1, 1.08);
+          m.envMapIntensity = Math.min(Math.max(m.envMapIntensity || 1, 0.82), 1.05);
           if (m.normalScale && typeof m.normalScale.set === 'function' && !m.userData?.__apexNormBoosted) {
-            m.normalScale.set(Math.min(m.normalScale.x * 0.85, 1.1), Math.min(m.normalScale.y * 0.85, 1.1));
+            m.normalScale.set(Math.min(m.normalScale.x * 0.85, 1.05), Math.min(m.normalScale.y * 0.85, 1.05));
             m.userData = m.userData || {};
             m.userData.__apexNormBoosted = true;
           }
@@ -6381,69 +6404,69 @@
     const r = eng.renderer;
 
     if (!eng.isSoftwareGl) {
-      const targetPr = Math.min(window.devicePixelRatio || 1, window.innerWidth < 900 ? 2 : 2.5);
+      const targetPr = Math.min(window.devicePixelRatio || 1, window.innerWidth < 900 ? 1.75 : 2);
       if (Math.abs((r.getPixelRatio?.() || 1) - targetPr) > 0.05) {
         r.setPixelRatio(targetPr);
       }
       r.shadowMap.enabled = true;
-      r.shadowMap.type = 2; // THREE.PCFSoftShadowMap
+      r.shadowMap.type = 1; // THREE.PCFShadowMap (PCFSoftShadowMap was removed in Three.js r182+)
     }
 
     if (eng.sunLight?.shadow) {
       const cam = eng.sunLight.shadow.camera;
       if (cam) {
-        cam.left = -26;
-        cam.right = 26;
-        cam.top = 26;
-        cam.bottom = -26;
+        cam.left = -24;
+        cam.right = 24;
+        cam.top = 24;
+        cam.bottom = -24;
         cam.near = 6;
-        cam.far = 165;
+        cam.far = 160;
         cam.updateProjectionMatrix?.();
       }
-      eng.sunLight.shadow.bias = -0.00018;
-      eng.sunLight.shadow.normalBias = 0.014;
-      eng.sunLight.shadow.radius = 1.8;
+      eng.sunLight.shadow.bias = -0.0002;
+      eng.sunLight.shadow.normalBias = 0.015;
+      eng.sunLight.shadow.radius = 1.7;
     }
 
-    // Crisp balanced lighting (prevents crushing dark asphalt grain into harsh pixelation)
+    // Crisp balanced motorsport lighting (zero white-out glare on concrete/bridges/asphalt!)
     if (preset === 'day') {
-      eng.sunLight?.color?.set?.('#fff2d6');
-      if (eng.sunLight) eng.sunLight.intensity = 3.2;
-      eng.hemiLight?.color?.set?.('#82c2ff');
-      eng.hemiLight?.groundColor?.set?.('#3e4a34');
-      if (eng.hemiLight) eng.hemiLight.intensity = 0.62;
+      eng.sunLight?.color?.set?.('#fff2d8');
+      if (eng.sunLight) eng.sunLight.intensity = 2.65;
+      eng.hemiLight?.color?.set?.('#88c5ff');
+      eng.hemiLight?.groundColor?.set?.('#3b4832');
+      if (eng.hemiLight) eng.hemiLight.intensity = 0.72;
       eng.rimLight?.color?.set?.('#93c5fd');
-      if (eng.rimLight) eng.rimLight.intensity = 0.72;
+      if (eng.rimLight) eng.rimLight.intensity = 0.62;
       if (eng.scene.fog && typeof eng.scene.fog.density === 'number') {
-        eng.scene.fog.density = 0.0009;
+        eng.scene.fog.density = 0.00105;
         eng.scene.fog.color?.set?.('#aacae8');
       }
-      r.toneMappingExposure = 1.10;
-      if (r.domElement) r.domElement.style.filter = 'contrast(1.06) saturate(1.10) brightness(1.02)';
+      r.toneMappingExposure = 1.03;
+      if (r.domElement) r.domElement.style.filter = 'contrast(1.04) saturate(1.08) brightness(1.0)';
     } else if (preset === 'sunset') {
       eng.sunLight?.color?.set?.('#ffaf61');
-      if (eng.sunLight) eng.sunLight.intensity = 3.1;
+      if (eng.sunLight) eng.sunLight.intensity = 2.75;
       eng.hemiLight?.color?.set?.('#7887c4');
       eng.hemiLight?.groundColor?.set?.('#32241f');
-      if (eng.hemiLight) eng.hemiLight.intensity = 0.52;
+      if (eng.hemiLight) eng.hemiLight.intensity = 0.62;
       eng.rimLight?.color?.set?.('#fda4af');
-      if (eng.rimLight) eng.rimLight.intensity = 0.78;
+      if (eng.rimLight) eng.rimLight.intensity = 0.7;
       if (eng.scene.fog && typeof eng.scene.fog.density === 'number') {
-        eng.scene.fog.density = 0.00115;
+        eng.scene.fog.density = 0.00125;
       }
-      r.toneMappingExposure = 1.12;
-      if (r.domElement) r.domElement.style.filter = 'contrast(1.07) saturate(1.12) brightness(1.02)';
+      r.toneMappingExposure = 1.05;
+      if (r.domElement) r.domElement.style.filter = 'contrast(1.05) saturate(1.10) brightness(1.01)';
     } else {
       eng.sunLight?.color?.set?.('#dbeafe');
-      if (eng.sunLight) eng.sunLight.intensity = 2.25;
-      if (eng.hemiLight) eng.hemiLight.intensity = 0.44;
+      if (eng.sunLight) eng.sunLight.intensity = 2.05;
+      if (eng.hemiLight) eng.hemiLight.intensity = 0.5;
       eng.rimLight?.color?.set?.('#60a5fa');
-      if (eng.rimLight) eng.rimLight.intensity = 0.88;
+      if (eng.rimLight) eng.rimLight.intensity = 0.82;
       if (eng.scene.fog && typeof eng.scene.fog.density === 'number') {
-        eng.scene.fog.density = 0.0015;
+        eng.scene.fog.density = 0.00155;
       }
-      r.toneMappingExposure = 1.20;
-      if (r.domElement) r.domElement.style.filter = 'contrast(1.10) saturate(1.08) brightness(1.06)';
+      r.toneMappingExposure = 1.15;
+      if (r.domElement) r.domElement.style.filter = 'contrast(1.06) saturate(1.07) brightness(1.03)';
     }
   }
 
