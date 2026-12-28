@@ -36,6 +36,10 @@
     googleReady: false,
     googleAvailable: true,
     googleBusy: false,
+    authAction: '', // '' | 'google' | 'signin' | 'signup'
+    authEmailDraft: '',
+    authError: '',
+    authNotice: '',
     voiceActive: false,
     voiceMuted: false,
     voiceStream: null,
@@ -219,21 +223,57 @@
         background: radial-gradient(circle at 50% 18%, rgba(220,38,38,0.22), transparent 52%),
                     radial-gradient(circle at 80% 85%, rgba(250,204,21,0.10), transparent 45%),
                     linear-gradient(180deg, #070a10 0%, #0b0e14 55%, #05070c 100%) !important;
-        justify-content: center !important;
-        padding: 18px !important;
+        position: fixed !important;
+        inset: 0 !important;
+        width: 100% !important;
+        height: 100vh !important;
+        height: 100dvh !important;
+        justify-content: flex-start !important;
+        align-items: center !important;
+        padding: max(12px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)) !important;
         overflow-y: auto !important;
+        overflow-x: hidden !important;
+        -webkit-overflow-scrolling: touch;
+        box-sizing: border-box !important;
       }
       #pantalla-usuario::before, #pantalla-usuario::after { display: none !important; }
 
       .apex-home-card {
-        width: min(560px, 95vw);
+        width: min(880px, 100%);
+        margin: auto 0;
+        flex-shrink: 0;
         background: rgba(14, 18, 27, 0.94);
         border: 1px solid rgba(255, 255, 255, 0.12);
         border-radius: 20px;
-        padding: 22px 24px;
+        padding: 18px 20px;
         box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
         color: #f1f5f9;
         backdrop-filter: blur(12px);
+        box-sizing: border-box;
+      }
+      .apex-home-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+        gap: 18px;
+        align-items: start;
+      }
+      .apex-home-col {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .apex-home-col .apex-google-box {
+        margin-top: 0;
+      }
+      @media (max-width: 720px) {
+        .apex-home-card {
+          width: min(500px, 100%);
+          padding: 14px 16px;
+        }
+        .apex-home-grid {
+          grid-template-columns: 1fr;
+          gap: 12px;
+        }
       }
       .apex-home-title {
         font-family: "Chakra Petch", sans-serif;
@@ -433,23 +473,62 @@
       }
       @media (max-height: 540px) and (orientation: landscape) {
         #pantalla-usuario {
-          padding: 10px 14px !important;
+          padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)) !important;
         }
         .apex-home-card {
-          padding: 14px 18px;
-          width: min(680px, 96vw);
+          padding: 11px 14px;
+          width: min(860px, 100%);
+          border-radius: 16px;
+        }
+        .apex-home-grid {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+          gap: 12px;
+          align-items: start;
         }
         .apex-home-title {
-          font-size: clamp(22px, 4.2vw, 30px);
+          font-size: clamp(20px, 3.6vw, 28px);
         }
         .apex-stats-row {
-          margin: 8px 0 8px;
+          margin: 7px 0 7px;
         }
         .apex-stat-box {
-          padding: 5px 8px;
+          padding: 4px 6px;
         }
         .apex-mode-btn {
-          padding: 7px 6px;
+          padding: 6px 4px;
+          font-size: 11px;
+        }
+        .apex-google-box {
+          padding: 8px 10px;
+        }
+        .apex-auth-form {
+          gap: 5px;
+        }
+        .apex-auth-form .apex-input,
+        .apex-home-card .apex-input {
+          padding: 7px 10px;
+          font-size: 12.5px;
+        }
+        .apex-auth-btn,
+        .apex-google-btn {
+          padding: 7px 9px;
+          font-size: 12px;
+        }
+        .apex-auth-divider {
+          margin: 5px 0;
+        }
+        #apex-enter-btn {
+          margin-top: 8px !important;
+          padding: 10px !important;
+          font-size: 15px !important;
+        }
+        .apex-home-sub-actions {
+          margin-top: 6px !important;
+          gap: 6px !important;
+        }
+        .apex-home-sub-actions .apex-btn {
+          padding: 7px !important;
+          font-size: 12px !important;
         }
       }
 
@@ -641,6 +720,74 @@
       }
       .apex-google-btn:hover { background: #f8fafc; transform: translateY(-1px); }
       .apex-google-btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
+      .apex-auth-form {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+      .apex-auth-actions {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 7px;
+      }
+      .apex-auth-btn {
+        padding: 9px 10px;
+        border-radius: 10px;
+        font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+        font-weight: 700;
+        font-size: 12.5px;
+        cursor: pointer;
+        border: 1px solid rgba(255,255,255,0.16);
+        transition: all 0.15s ease;
+      }
+      .apex-auth-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+      .apex-auth-btn-login {
+        background: #2563eb;
+        border-color: #3b82f6;
+        color: #ffffff;
+      }
+      .apex-auth-btn-login:hover:not(:disabled) { background: #1d4ed8; }
+      .apex-auth-btn-signup {
+        background: #172030;
+        border-color: rgba(255,255,255,0.2);
+        color: #f8fafc;
+      }
+      .apex-auth-btn-signup:hover:not(:disabled) { background: #1e293b; }
+      .apex-auth-error {
+        font-size: 11.5px;
+        line-height: 1.35;
+        color: #fca5a5;
+        background: rgba(220,38,38,0.14);
+        border: 1px solid rgba(220,38,38,0.38);
+        border-radius: 8px;
+        padding: 6px 9px;
+      }
+      .apex-auth-notice {
+        font-size: 11.5px;
+        line-height: 1.35;
+        color: #fde68a;
+        background: rgba(245,158,11,0.14);
+        border: 1px solid rgba(245,158,11,0.38);
+        border-radius: 8px;
+        padding: 6px 9px;
+      }
+      .apex-auth-divider {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 8px 0;
+        font-size: 10.5px;
+        color: #64748b;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+      .apex-auth-divider::before,
+      .apex-auth-divider::after {
+        content: "";
+        flex: 1;
+        height: 1px;
+        background: rgba(255,255,255,0.12);
+      }
       .apex-google-user {
         display: flex;
         align-items: center;
@@ -794,60 +941,66 @@
     el.style.display = 'flex';
     el.innerHTML = `
       <div class="apex-home-card apex-font-sans">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px">
-          <div>
-            <div style="font-size:11px;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;color:#f87171">Simulador Oficial de Karting</div>
-            <div class="apex-home-title">APEX KARTING 3D</div>
+        <div class="apex-home-grid">
+          <div class="apex-home-col">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px">
+              <div style="min-width:0">
+                <div style="font-size:10.5px;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;color:#f87171">Simulador Oficial de Karting</div>
+                <div class="apex-home-title">APEX KARTING 3D</div>
+              </div>
+              <div style="width:44px;height:44px;flex-shrink:0;border-radius:13px;background:linear-gradient(135deg,#dc2626,#7f1d1d);border:1px solid #facc15;display:flex;align-items:center;justify-content:center;font-family:'Chakra Petch',sans-serif;font-weight:800;font-size:17px;color:#fff">AK</div>
+            </div>
+
+            <label for="apex-pilot-input" style="display:block;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#cbd5e1;margin-top:10px;margin-bottom:4px">Nombre del piloto</label>
+            <input id="apex-pilot-input" class="apex-input" maxlength="18" placeholder="Ej. Jorge Brito" value="${escapeHtml(state.pilotName)}" />
+
+            <div class="apex-stats-row">
+              <div class="apex-stat-box">
+                <div class="apex-stat-lbl">Carreras</div>
+                <div id="apex-stat-races" class="apex-stat-val">${state.records.races || 0}</div>
+              </div>
+              <div class="apex-stat-box">
+                <div class="apex-stat-lbl">Victorias</div>
+                <div id="apex-stat-wins" class="apex-stat-val">${state.records.wins || 0}</div>
+              </div>
+              <div class="apex-stat-box">
+                <div class="apex-stat-lbl">Mejor Vuelta</div>
+                <div id="apex-stat-best" class="apex-stat-val" style="color:#facc15">${fmtTime(state.records.bestLapMs)}</div>
+              </div>
+            </div>
+
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#cbd5e1">Modo de conducción</div>
+            <div class="apex-mode-grid">
+              <button type="button" class="apex-mode-btn" data-mode="arrows">
+                <span style="font-size:18px">← →</span>
+                <span>Flechas</span>
+              </button>
+              <button type="button" class="apex-mode-btn" data-mode="wheel">
+                <span style="font-size:18px">◎</span>
+                <span>Volante</span>
+              </button>
+              <button type="button" class="apex-mode-btn" data-mode="tilt">
+                <span style="font-size:18px">📱</span>
+                <span>Girar Celular</span>
+              </button>
+            </div>
+            <div style="font-size:10.5px;color:#94a3b8;margin-top:6px;text-align:center">En los 3 modos, los pedales <strong>FRENO / GAS</strong> se mantienen a la derecha.</div>
           </div>
-          <div style="width:48px;height:48px;border-radius:14px;background:linear-gradient(135deg,#dc2626,#7f1d1d);border:1px solid #facc15;display:flex;align-items:center;justify-content:center;font-family:'Chakra Petch',sans-serif;font-weight:800;font-size:18px;color:#fff">AK</div>
-        </div>
 
-        <label for="apex-pilot-input" style="display:block;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#cbd5e1;margin-top:12px;margin-bottom:5px">Nombre del piloto</label>
-        <input id="apex-pilot-input" class="apex-input" maxlength="18" placeholder="Ej. Jorge Brito" value="${escapeHtml(state.pilotName)}" />
+          <div class="apex-home-col">
+            <div id="apex-google-slot" class="apex-google-box"></div>
 
-        <div class="apex-stats-row">
-          <div class="apex-stat-box">
-            <div class="apex-stat-lbl">Carreras</div>
-            <div id="apex-stat-races" class="apex-stat-val">${state.records.races || 0}</div>
-          </div>
-          <div class="apex-stat-box">
-            <div class="apex-stat-lbl">Victorias</div>
-            <div id="apex-stat-wins" class="apex-stat-val">${state.records.wins || 0}</div>
-          </div>
-          <div class="apex-stat-box">
-            <div class="apex-stat-lbl">Mejor Vuelta</div>
-            <div id="apex-stat-best" class="apex-stat-val" style="color:#facc15">${fmtTime(state.records.bestLapMs)}</div>
+            <button id="apex-enter-btn" type="button" class="apex-btn apex-btn-primary" style="width:100%;margin-top:12px;padding:12px;font-size:16px">ENTRAR A LA PISTA</button>
+
+            <div class="apex-home-sub-actions" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+              <button id="apex-home-online-btn" type="button" class="apex-btn apex-btn-green" style="font-size:12.5px;padding:9px">MODO ONLINE</button>
+              <button id="apex-home-creator-btn" type="button" class="apex-btn apex-btn-amber" style="font-size:12.5px;padding:9px">MODO CREADOR</button>
+            </div>
+            <button id="apex-home-custom-btn" type="button" class="apex-btn" style="display:none;width:100%;margin-top:7px;padding:8px;font-size:12px;background:#172030;border-color:rgba(255,255,255,0.16);color:#f8fafc">PISTAS CREADAS</button>
+            <button id="apex-home-install-btn" type="button" class="apex-btn" style="display:none;width:100%;margin-top:7px;padding:8px;font-size:12px;background:rgba(220,38,38,0.14);border-color:rgba(220,38,38,0.45);color:#fecaca">INSTALAR APP</button>
+            <div id="apex-home-install-hint" style="display:none;margin-top:6px;font-size:11px;color:#94a3b8;text-align:center;line-height:1.4">En iOS: pulsa Compartir y elige &ldquo;A&ntilde;adir a pantalla de inicio&rdquo;.</div>
           </div>
         </div>
-
-        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#cbd5e1">Modo de conducción</div>
-        <div class="apex-mode-grid">
-          <button type="button" class="apex-mode-btn" data-mode="arrows">
-            <span style="font-size:19px">← →</span>
-            <span>Flechas</span>
-          </button>
-          <button type="button" class="apex-mode-btn" data-mode="wheel">
-            <span style="font-size:19px">◎</span>
-            <span>Volante</span>
-          </button>
-          <button type="button" class="apex-mode-btn" data-mode="tilt">
-            <span style="font-size:19px">📱</span>
-            <span>Girar Celular</span>
-          </button>
-        </div>
-        <div style="font-size:11px;color:#94a3b8;margin-top:6px;text-align:center">En los 3 modos, los pedales <strong>FRENO / GAS</strong> se mantienen a la derecha.</div>
-
-        <div id="apex-google-slot" class="apex-google-box"></div>
-
-        <button id="apex-enter-btn" type="button" class="apex-btn apex-btn-primary" style="width:100%;margin-top:14px;padding:14px;font-size:17px">ENTRAR A LA PISTA</button>
-
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
-          <button id="apex-home-online-btn" type="button" class="apex-btn apex-btn-green" style="font-size:13px;padding:10px">MODO ONLINE</button>
-          <button id="apex-home-creator-btn" type="button" class="apex-btn apex-btn-amber" style="font-size:13px;padding:10px">MODO CREADOR</button>
-        </div>
-        <button id="apex-home-custom-btn" type="button" class="apex-btn" style="display:none;width:100%;margin-top:8px;padding:9px;font-size:12px;background:#172030;border-color:rgba(255,255,255,0.16);color:#f8fafc">PISTAS CREADAS</button>
-        <button id="apex-home-install-btn" type="button" class="apex-btn" style="display:none;width:100%;margin-top:8px;padding:9px;font-size:12px;background:rgba(220,38,38,0.14);border-color:rgba(220,38,38,0.45);color:#fecaca">INSTALAR APP</button>
-        <div id="apex-home-install-hint" style="display:none;margin-top:6px;font-size:11px;color:#94a3b8;text-align:center;line-height:1.4">En iOS: pulsa Compartir y elige &ldquo;A&ntilde;adir a pantalla de inicio&rdquo;.</div>
       </div>
     `;
 
@@ -896,6 +1049,27 @@
 
   const GOOGLE_G_SVG = `<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>`;
 
+  function translateFirebaseAuthError(err) {
+    const code = String(err?.code || '');
+    const msg = String(err?.message || '');
+    const ref = `${code} ${msg}`;
+    if (ref.includes('auth/invalid-email')) return 'El correo electrónico no es válido.';
+    if (ref.includes('auth/missing-email')) return 'Ingresa tu correo electrónico.';
+    if (ref.includes('auth/missing-password')) return 'Ingresa tu contraseña.';
+    if (ref.includes('auth/weak-password')) return 'La contraseña debe tener al menos 6 caracteres.';
+    if (ref.includes('auth/email-already-in-use')) return 'Ya existe una cuenta registrada con ese correo.';
+    if (ref.includes('auth/user-not-found') || ref.includes('auth/wrong-password') || ref.includes('auth/invalid-credential')) {
+      return 'Correo o contraseña incorrectos.';
+    }
+    if (ref.includes('auth/user-disabled')) return 'Esta cuenta ha sido deshabilitada.';
+    if (ref.includes('auth/too-many-requests')) return 'Demasiados intentos fallidos. Espera unos minutos e inténtalo de nuevo.';
+    if (ref.includes('auth/network-request-failed')) return 'Error de conexión. Revisa tu internet e inténtalo de nuevo.';
+    if (ref.includes('auth/operation-not-allowed')) return 'El acceso con correo y contraseña aún no está habilitado en Firebase.';
+    if (ref.includes('popup-closed-by-user') || ref.includes('cancelled-popup-request')) return 'Inicio de sesión cancelado.';
+    if (ref.includes('popup-blocked')) return 'Tu navegador bloqueó la ventana de Google. Permite ventanas emergentes.';
+    return 'No se pudo completar la autenticación. Inténtalo de nuevo.';
+  }
+
   function renderGoogleSlot() {
     const slot = document.getElementById('apex-google-slot');
     if (!slot) return;
@@ -905,62 +1079,198 @@
       const avatarHtml = state.googleUser.photoURL && /^https?:\/\//i.test(state.googleUser.photoURL)
         ? `<img class="apex-avatar" src="${escapeHtml(state.googleUser.photoURL)}" alt="" referrerpolicy="no-referrer" />`
         : `<div class="apex-avatar">${escapeHtml(initial)}</div>`;
+      const isVerified = state.googleUser.emailVerified !== false;
+      const badgeHtml = isVerified
+        ? `<div class="apex-cloud-badge">● Guardado en la nube</div>`
+        : `<div class="apex-cloud-badge" style="color:#fbbf24">● Verifica tu correo para guardar en la nube</div>`;
+      const actionBtnHtml = isVerified
+        ? `<button type="button" class="apex-tool-btn" id="apex-g-history" style="color:#4ade80;border-color:rgba(74,222,128,0.45)">Historial</button>`
+        : `<button type="button" class="apex-tool-btn" id="apex-g-resend" style="color:#fbbf24;border-color:rgba(251,191,36,0.45)">Reenviar</button>`;
       slot.innerHTML = `
         <div class="apex-google-user">
           <div style="display:flex;align-items:center;gap:10px;min-width:0">
             ${avatarHtml}
             <div style="min-width:0">
-              <div class="apex-cloud-badge">● Guardado en la nube</div>
+              ${badgeHtml}
               <div style="font-size:13px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(state.googleUser.displayName || state.pilotName)}</div>
               <div style="font-size:11px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(state.googleUser.email || '')}</div>
             </div>
           </div>
           <div style="display:flex;gap:6px;flex-shrink:0">
-            <button type="button" class="apex-tool-btn" id="apex-g-history" style="color:#4ade80;border-color:rgba(74,222,128,0.45)">Historial</button>
+            ${actionBtnHtml}
             <button type="button" class="apex-tool-btn" id="apex-g-signout">Salir</button>
           </div>
         </div>
+        ${state.authNotice ? `<div class="apex-auth-notice" style="margin-top:8px">${escapeHtml(state.authNotice)}</div>` : ''}
       `;
-      slot.querySelector('#apex-g-history').onclick = openHistoryModal;
+      const histBtn = slot.querySelector('#apex-g-history');
+      if (histBtn) histBtn.onclick = openHistoryModal;
+      const resendBtn = slot.querySelector('#apex-g-resend');
+      if (resendBtn) resendBtn.onclick = handleResendVerification;
       slot.querySelector('#apex-g-signout').onclick = handleGoogleSignOut;
       return;
     }
 
+    const busy = state.googleBusy;
     slot.innerHTML = `
-      <button type="button" class="apex-google-btn" id="apex-g-signin" ${state.googleBusy ? 'disabled' : ''}>
+      <form class="apex-auth-form" id="apex-email-auth-form" novalidate>
+        <input
+          id="apex-auth-email"
+          type="email"
+          class="apex-input"
+          placeholder="Correo electrónico"
+          autocomplete="email"
+          value="${escapeHtml(state.authEmailDraft || '')}"
+          ${busy ? 'disabled' : ''}
+        />
+        <input
+          id="apex-auth-password"
+          type="password"
+          class="apex-input"
+          placeholder="Contraseña"
+          autocomplete="current-password"
+          ${busy ? 'disabled' : ''}
+        />
+        <div class="apex-auth-actions">
+          <button type="submit" class="apex-auth-btn apex-auth-btn-login" id="apex-email-signin" ${busy ? 'disabled' : ''}>
+            ${busy && state.authAction === 'signin' ? 'Entrando...' : 'Iniciar sesión'}
+          </button>
+          <button type="button" class="apex-auth-btn apex-auth-btn-signup" id="apex-email-signup" ${busy ? 'disabled' : ''}>
+            ${busy && state.authAction === 'signup' ? 'Creando...' : 'Crear cuenta'}
+          </button>
+        </div>
+        ${state.authError ? `<div class="apex-auth-error" id="apex-auth-error" role="alert">${escapeHtml(state.authError)}</div>` : ''}
+      </form>
+      <div class="apex-auth-divider">o</div>
+      <button type="button" class="apex-google-btn" id="apex-g-signin" ${busy ? 'disabled' : ''}>
         ${GOOGLE_G_SVG}
-        <span>${state.googleBusy ? 'Conectando con Google...' : 'Entrar con Google'}</span>
+        <span>${busy && state.authAction === 'google' ? 'Conectando con Google...' : 'Entrar con Google'}</span>
       </button>
       <div style="font-size:10.5px;color:#94a3b8;text-align:center;margin-top:6px">
         ${state.googleAvailable ? 'Guarda tus carreras, victorias y mejores vueltas para siempre.' : 'Modo local activo (sin conexión con la nube).'}
       </div>
     `;
+
+    const emailInput = slot.querySelector('#apex-auth-email');
+    const passInput = slot.querySelector('#apex-auth-password');
+    if (emailInput) {
+      emailInput.addEventListener('input', () => {
+        state.authEmailDraft = emailInput.value;
+      });
+      emailInput.addEventListener('keydown', (e) => e.stopPropagation());
+    }
+    if (passInput) {
+      passInput.addEventListener('keydown', (e) => e.stopPropagation());
+    }
+
+    const form = slot.querySelector('#apex-email-auth-form');
+    if (form) {
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        handleEmailAuth('signin');
+      });
+    }
+    const signupBtn = slot.querySelector('#apex-email-signup');
+    if (signupBtn) {
+      signupBtn.addEventListener('click', () => handleEmailAuth('signup'));
+    }
     const btn = slot.querySelector('#apex-g-signin');
     if (btn) btn.onclick = handleGoogleSignIn;
+  }
+
+  async function handleEmailAuth(action) {
+    const emailEl = document.getElementById('apex-auth-email');
+    const passEl = document.getElementById('apex-auth-password');
+    const email = String(emailEl ? emailEl.value : state.authEmailDraft || '').trim();
+    const password = String(passEl ? passEl.value : '');
+    state.authEmailDraft = email;
+
+    if (!email) {
+      state.authError = 'Ingresa tu correo electrónico.';
+      renderGoogleSlot();
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      state.authError = 'El correo electrónico no es válido.';
+      renderGoogleSlot();
+      return;
+    }
+    if (!password) {
+      state.authError = 'Ingresa tu contraseña.';
+      renderGoogleSlot();
+      return;
+    }
+    if (action === 'signup' && password.length < 6) {
+      state.authError = 'La contraseña debe tener al menos 6 caracteres.';
+      renderGoogleSlot();
+      return;
+    }
+
+    const fb = window.__APEX_FIREBASE__;
+    if (!fb || !fb.isAvailable()) {
+      state.authError = 'Firebase no está disponible en este momento.';
+      renderGoogleSlot();
+      return;
+    }
+
+    state.googleBusy = true;
+    state.authAction = action;
+    state.authError = '';
+    state.authNotice = '';
+    renderGoogleSlot();
+    try {
+      if (action === 'signup') {
+        const res = await fb.createAccountWithEmail(email, password, state.records);
+        state.authNotice = res?.verificationSent
+          ? 'Te enviamos un correo de verificación para activar el guardado en la nube.'
+          : '';
+        showToast('Cuenta creada correctamente.');
+      } else {
+        await fb.signInWithEmail(email, password, state.records);
+        showToast('Sesión iniciada. Bienvenido de nuevo.');
+      }
+      state.authError = '';
+    } catch (err) {
+      state.authError = translateFirebaseAuthError(err);
+    } finally {
+      state.googleBusy = false;
+      state.authAction = '';
+      renderGoogleSlot();
+    }
+  }
+
+  async function handleResendVerification() {
+    const fb = window.__APEX_FIREBASE__;
+    if (!fb || typeof fb.resendVerificationEmail !== 'function') return;
+    try {
+      await fb.resendVerificationEmail();
+      state.authNotice = 'Correo de verificación reenviado. Revisa tu bandeja de entrada.';
+      renderGoogleSlot();
+    } catch (err) {
+      showToast(translateFirebaseAuthError(err));
+    }
   }
 
   async function handleGoogleSignIn() {
     const fb = window.__APEX_FIREBASE__;
     if (!fb || !fb.isAvailable()) {
-      showToast('El acceso con Google no está disponible en este momento.');
+      state.authError = 'El acceso con Google no está disponible en este momento.';
+      renderGoogleSlot();
       return;
     }
     state.googleBusy = true;
+    state.authAction = 'google';
+    state.authError = '';
+    state.authNotice = '';
     renderGoogleSlot();
     try {
       await fb.signInWithGoogle(state.records);
       showToast('Cuenta de Google vinculada. Tus récords se guardarán siempre.');
     } catch (err) {
-      const msg = String(err?.message || '');
-      if (msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
-        showToast('Inicio de sesión cancelado.');
-      } else if (msg.includes('popup-blocked')) {
-        showToast('Tu navegador bloqueó la ventana de Google. Permite ventanas emergentes.');
-      } else {
-        showToast('No se pudo iniciar sesión con Google.');
-      }
+      state.authError = translateFirebaseAuthError(err);
     } finally {
       state.googleBusy = false;
+      state.authAction = '';
       renderGoogleSlot();
     }
   }
@@ -970,7 +1280,9 @@
     if (!fb) return;
     try {
       await fb.signOutGoogle();
-      showToast('Sesión de Google cerrada.');
+      state.authError = '';
+      state.authNotice = '';
+      showToast('Sesión cerrada.');
     } catch {
       showToast('No se pudo cerrar sesión.');
     }

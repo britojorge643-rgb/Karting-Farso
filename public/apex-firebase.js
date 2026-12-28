@@ -4,6 +4,9 @@ import {
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
   signOut,
 } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
 import {
@@ -273,6 +276,43 @@ async function signInWithGoogle(localSeed) {
   return currentUser;
 }
 
+async function signInWithEmail(email, password, localSeed) {
+  if (!auth) {
+    throw new Error('Firebase no está disponible en este momento.');
+  }
+  const cred = await signInWithEmailAndPassword(auth, email, password);
+  if (cred?.user) {
+    currentUser = cred.user;
+    await syncSignedInUser(cred.user, localSeed);
+  }
+  return currentUser;
+}
+
+async function createAccountWithEmail(email, password, localSeed) {
+  if (!auth) {
+    throw new Error('Firebase no está disponible en este momento.');
+  }
+  const cred = await createUserWithEmailAndPassword(auth, email, password);
+  let verificationSent = false;
+  if (cred?.user) {
+    try {
+      await sendEmailVerification(cred.user);
+      verificationSent = true;
+    } catch (_err) {
+      // Do not block account creation if verification email cannot be sent right now.
+    }
+    currentUser = cred.user;
+    await syncSignedInUser(cred.user, localSeed);
+  }
+  return { user: currentUser, verificationSent };
+}
+
+async function resendVerificationEmail() {
+  if (!auth || !currentUser || currentUser.emailVerified) return false;
+  await sendEmailVerification(currentUser);
+  return true;
+}
+
 async function signOutGoogle() {
   if (!auth) return;
   await signOut(auth);
@@ -449,6 +489,9 @@ window.__APEX_FIREBASE__ = {
   getCircuitRecords: () => ({ ...circuitRecords }),
   getHistory: () => [...raceHistory],
   signInWithGoogle,
+  signInWithEmail,
+  createAccountWithEmail,
+  resendVerificationEmail,
   signOutGoogle,
   saveRaceRecord,
   refreshHistory: async () => {
