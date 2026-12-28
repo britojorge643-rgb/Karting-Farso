@@ -413,9 +413,8 @@ app.post('/api/records', (req, res) => {
 // Static assets
 const staticFiles = new Map([
   ['/index.html', 'index.html'],
-  ['/manifest.json', 'manifest.json'],
-  ['/sw.js', 'sw.js'],
   ['/icon-512.png', 'icon-512.png'],
+  ['/favicon.ico', 'favicon.ico'],
   ['/firebase-applet-config.json', 'firebase-applet-config.json'],
   ['/apex-firebase.js', path.join('public', 'apex-firebase.js')],
   ['/apex-enhancements.js', path.join('public', 'apex-enhancements.js')],
@@ -425,7 +424,27 @@ app.get('/', (_req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
 });
 
+app.get('/manifest.webmanifest', (_req, res) => {
+  res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.sendFile(path.join(__dirname, 'manifest.webmanifest'));
+});
+
+app.get('/manifest.json', (_req, res) => {
+  res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.sendFile(path.join(__dirname, 'manifest.json'));
+});
+
+app.get('/sw.js', (_req, res) => {
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.setHeader('Service-Worker-Allowed', '/');
+  res.sendFile(path.join(__dirname, 'sw.js'));
+});
+
 app.use('/assets', express.static(path.join(__dirname, 'public', 'assets')));
+app.use('/icons', express.static(path.join(__dirname, 'public', 'icons')));
 
 for (const [route, relPath] of staticFiles.entries()) {
   app.get(route, (_req, res) => {

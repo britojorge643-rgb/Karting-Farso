@@ -846,6 +846,8 @@
           <button id="apex-home-creator-btn" type="button" class="apex-btn apex-btn-amber" style="font-size:13px;padding:10px">MODO CREADOR</button>
         </div>
         <button id="apex-home-custom-btn" type="button" class="apex-btn" style="display:none;width:100%;margin-top:8px;padding:9px;font-size:12px;background:#172030;border-color:rgba(255,255,255,0.16);color:#f8fafc">PISTAS CREADAS</button>
+        <button id="apex-home-install-btn" type="button" class="apex-btn" style="display:none;width:100%;margin-top:8px;padding:9px;font-size:12px;background:rgba(220,38,38,0.14);border-color:rgba(220,38,38,0.45);color:#fecaca">INSTALAR APP</button>
+        <div id="apex-home-install-hint" style="display:none;margin-top:6px;font-size:11px;color:#94a3b8;text-align:center;line-height:1.4">En iOS: pulsa Compartir y elige &ldquo;A&ntilde;adir a pantalla de inicio&rdquo;.</div>
       </div>
     `;
 
@@ -2728,6 +2730,7 @@
     startPhaseLoop();
     loadPilotRecords(state.pilotName);
     loadCustomTracks();
+    setupPwaInstall();
     // Wait briefly for React engine mount so custom tracks register inside s2/e2
     const retryTracks = setInterval(() => {
       if (window.__APEX_TRACK_API__) {
@@ -2735,6 +2738,77 @@
         clearInterval(retryTracks);
       }
     }, 250);
+  }
+
+  function setupPwaInstall() {
+    let deferredPrompt = null;
+    const isStandalone = () =>
+      window.matchMedia?.('(display-mode: standalone), (display-mode: fullscreen)').matches ||
+      window.navigator.standalone === true;
+    const isIosSafari = () => {
+      const ua = window.navigator.userAgent || '';
+      const isIos = /iPad|iPhone|iPod/.test(ua) && !window.MSStream;
+      const isSafari = /Safari/.test(ua) && !/CriOS|FxiOS|OPiOS|EdgiOS/.test(ua);
+      return isIos && isSafari;
+    };
+
+    const getBtn = () => document.getElementById('apex-home-install-btn');
+    const getHint = () => document.getElementById('apex-home-install-hint');
+
+    const hideInstallUi = () => {
+      const btn = getBtn();
+      const hint = getHint();
+      if (btn) btn.style.display = 'none';
+      if (hint) hint.style.display = 'none';
+    };
+
+    const syncInstallButton = () => {
+      const btn = getBtn();
+      if (!btn) return;
+      if (isStandalone()) {
+        hideInstallUi();
+        return;
+      }
+      if (deferredPrompt || isIosSafari()) {
+        btn.style.display = 'inline-flex';
+      }
+    };
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      syncInstallButton();
+    });
+
+    window.addEventListener('appinstalled', () => {
+      deferredPrompt = null;
+      hideInstallUi();
+    });
+
+    const btn = getBtn();
+    if (btn) {
+      btn.addEventListener('click', async () => {
+        if (isStandalone()) {
+          hideInstallUi();
+          return;
+        }
+        if (deferredPrompt) {
+          deferredPrompt.prompt();
+          try {
+            const choice = await deferredPrompt.userChoice;
+            if (choice && choice.outcome === 'accepted') hideInstallUi();
+          } catch {}
+          deferredPrompt = null;
+          return;
+        }
+        const hint = getHint();
+        if (hint && isIosSafari()) {
+          hint.style.display = hint.style.display === 'block' ? 'none' : 'block';
+        }
+      });
+    }
+
+    syncInstallButton();
   }
 
   if (document.readyState === 'loading') {
