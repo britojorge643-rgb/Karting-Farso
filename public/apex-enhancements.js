@@ -438,6 +438,7 @@
           linear-gradient(180deg, rgba(4, 7, 14, 0.18) 0%, transparent 14%, transparent 86%, rgba(4, 7, 14, 0.24) 100%);
       }
       #apex-cine-vignette.visible { opacity: 1; }
+      #apex-pit-radio { display: none !important; visibility: hidden !important; pointer-events: none !important; }
       .apex-mode-btn:hover { border-color: rgba(255,255,255,0.3); color: #fff; }
       .apex-mode-btn.active {
         background: linear-gradient(180deg, rgba(220,38,38,0.28), rgba(185,28,28,0.45));
@@ -3013,6 +3014,26 @@
   }
 
   window.__APEX_SHOW_RADIO__ = () => {};
+  window.__APEX_ON_PIT_VOICE__ = () => {
+    state.radioLastAt = Date.now();
+  };
+
+  let ttsUnlocked = false;
+  function unlockSpeechSynthesis() {
+    if (ttsUnlocked || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    ttsUnlocked = true;
+    try {
+      window.speechSynthesis.getVoices();
+      const silent = new SpeechSynthesisUtterance('');
+      silent.volume = 0;
+      window.speechSynthesis.speak(silent);
+    } catch {}
+  }
+  if (typeof window !== 'undefined') {
+    ['pointerdown', 'touchstart', 'click'].forEach((evt) => {
+      window.addEventListener(evt, unlockSpeechSynthesis, { once: true, passive: true });
+    });
+  }
 
   function firstPilotWord() {
     const clean = String(state.pilotName || 'piloto').trim().split(/\s+/)[0];
@@ -3041,6 +3062,7 @@
 
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
+      if (window.speechSynthesis.paused) window.speechSynthesis.resume();
       if (priority) window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(line);
       const voice = pickNaturalSpanishVoice();
@@ -3053,70 +3075,83 @@
       // Subtle human variation in pacing and tone so it never feels robotic
       u.rate = 0.97 + Math.random() * 0.08;
       u.pitch = 0.95 + Math.random() * 0.09;
-      u.volume = 0.95;
+      u.volume = 0.96;
       u.onend = () => playRadioChirp('close');
       setTimeout(() => {
-        try { window.speechSynthesis.speak(u); } catch {}
+        try {
+          if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+          window.speechSynthesis.speak(u);
+        } catch {}
       }, 95);
     } catch {}
   }
 
+  window.__APEX_SPEAK_PIT__ = (line, priority = false) => speakPitCrew(line, priority);
+
   const RADIO_LINES = {
     start: [
-      '¡Vamos {n}! Confía en tu frenada y sal con todo.',
-      '¡Pista libre, {n}! El equipo está contigo, a por el mejor ritmo.',
-      '¡Cabeza fría en la primera curva, {n}! Tienes ritmo de sobra.',
+      '¡Vamos {n}! Confía en tu frenada y sal con todo, creemos en ti.',
+      '¡Pista libre, {n}! El equipo está contigo, a marcar el mejor ritmo.',
+      '¡Cabeza fría en la primera curva, {n}! Tienes ritmo de campeón.',
+      '¡A fondo, {n}! Hoy es tu carrera, sal a disfrutarla y a ganar.',
     ],
     overtake: [
-      '¡Eso es, {n}! ¡Adelantamiento limpio, sigue apretando!',
-      '¡Brutal maniobra! Una posición más, mantén la concentración.',
-      '¡Qué pasada, {n}! Así se corre desde el muro de pits.',
+      '¡Eso es, {n}! ¡Adelantamiento limpio y con clase, sigue apretando!',
+      '¡Brutal maniobra! Una posición más, mantén esa concentración.',
+      '¡Qué pasada, {n}! Todo el muro de pits se acaba de levantar.',
+      '¡Impresionante, {n}! Así se adelanta cuando se tiene hambre de podio.',
     ],
     lostPos: [
-      'Tranquilo {n}, no pierdas la calma. Busca el rebufo y vuelve a atacar.',
-      'Sin presión, todavía tienes vueltas para recuperarla. Cabeza arriba.',
-      'Respira y limpia tu trazada. Lo alcanzas en la próxima frenada.',
+      'Tranquilo {n}, cabeza fría. Busca el rebufo y la recuperas en la siguiente.',
+      'Sin presión, todavía tienes pista de sobra para volver al frente.',
+      'Respira y limpia tu trazada, {n}. Tu ritmo es fuerte, tú puedes.',
+      'Que no te saque de foco. Frena preciso y ataca en la próxima curva.',
     ],
     offTrack: [
-      'Con calma al volver al asfalto, {n}. Cuidamos las gomas y seguimos.',
-      'No pasa nada, {n}, todos tenemos una salida. Vuelve a tu ritmo.',
-      'Ojos arriba y suave con el acelerador al regresar a pista.',
+      'Con calma al volver al asfalto, {n}. Cuidamos las gomas y volvemos a empujar.',
+      'No pasa nada, {n}, todos cometemos una salida. Mantén la confianza.',
+      'Ojos arriba y suave con el acelerador al regresar. Sigue en la pelea.',
     ],
     bestLap: [
-      '¡Vuelta rápida personal, {n}! El kart va volando, sigue así.',
-      '¡Mejor marca! Qué precisión en las curvas, nos encanta desde pits.',
-      '¡Excelente vuelta, {n}! Estás sacando todo el potencial del motor.',
+      '¡Vuelta rápida personal, {n}! El kart va volando, eres imparable.',
+      '¡Mejor marca! Qué precisión en cada vértice, sigue así.',
+      '¡Excelente vuelta, {n}! Le estás sacando el alma al motor.',
+      '¡Tiempo brutal, {n}! Ese es el ritmo ganador que entrenamos.',
     ],
     finalLap: [
-      '¡Última vuelta, {n}! Déjalo todo en cada curva, la meta te espera.',
-      '¡Vuelta final! Concentración máxima, {n}, vamos a cerrar fuerte.',
-      '¡Última vuelta! El equipo en el muro está de pie contigo.',
+      '¡Última vuelta, {n}! Déjalo todo en cada curva, la gloria te espera.',
+      '¡Vuelta final! Concentración total, {n}, vamos a cerrar como grandes.',
+      '¡Última vuelta! Todo el equipo en pits cree en ti. ¡A fondo hasta la meta!',
     ],
     leader: [
-      '¡Vas primero, {n}! Controla el ritmo y defiende el interior.',
-      'Liderando la carrera. Preciso en el vértice, la victoria está cerca.',
+      '¡Vas primero, {n}! Controla tu ritmo y defiende el interior con calma.',
+      'Liderando la carrera, {n}. Preciso en cada ápice, la victoria es tuya.',
+      '¡Punta de carrera! Mantén las manos suaves, estás volando.',
     ],
     finishWin: [
       '¡Bandera a cuadros! ¡Sí, {n}! ¡Qué victoria tan enorme para el equipo!',
-      '¡Ganaste, {n}! Una carrera impecable de principio a fin. ¡Enorme!',
+      '¡Ganaste, {n}! Una carrera impecable de principio a fin. ¡Campeón!',
+      '¡Primera posición! Todo el esfuerzo valió la pena, ¡enhorabuena {n}!',
     ],
     finishPodium: [
-      '¡Bandera a cuadros, {n}! ¡Gran podio, te lo merecías!',
-      '¡Final sólido, {n}! Excelente ritmo, todo el equipo te aplaude.',
+      '¡Bandera a cuadros, {n}! ¡Gran podio, te lo ganaste a pulso!',
+      '¡Final de crack, {n}! Excelente ritmo, todo el equipo te aplaude.',
     ],
     finishOther: [
-      'Buena carrera, {n}. Gran esfuerzo hasta la bandera a cuadros.',
-      'Bien luchado, {n}. En la próxima salimos todavía más fuertes.',
+      'Gran carrera, {n}. Luchaste hasta la bandera a cuadros y eso se respeta.',
+      'Buen trabajo, {n}. Cada vuelta sumas experiencia, en la próxima vamos más fuerte.',
     ],
     motivate: [
-      'Te escuchamos perfecto, {n}. Mantén los ojos en el ápice, vas muy bien.',
-      '¡Excelente ritmo, {n}! Frena un metro más tarde y ganas tiempo limpio.',
-      'El kart se ve estable en pantalla. Confía en el agarre y empuja.',
-      'Desde pits te vemos sólido, {n}. Cada vuelta eres más fino.',
+      'Te vemos volar, {n}. Ojos en el vértice, confía en tu talento.',
+      '¡Qué buen ritmo, {n}! Suelta el freno un instante antes y ganas tiempo limpio.',
+      'El kart se ve pegado al asfalto. Confía en el agarre y ataca la salida.',
+      'Desde pits te vemos muy sólido, {n}. Cada vuelta manejas más fino.',
       'Respira hondo en la recta, {n}, y ataca cada curva con decisión.',
-      'No mires atrás, {n}, mira el próximo vértice. ¡Tú puedes!',
-      'Estamos marcando buenos parciales. Sigue con esa misma concentración.',
-      '¡Ánimo, {n}! La constancia gana carreras, mantén las manos suaves.',
+      'No mires los espejos, {n}, mira el próximo ápice. ¡Tú puedes!',
+      'Parciales muy competitivos. Mantén esa calma y vas a volar.',
+      '¡Ánimo, {n}! La constancia gana campeonatos, mantén las manos suaves.',
+      'Están rodando rápido, pero tú tienes el corazón y la trazada para superarlos.',
+      '¡Sigue empujando, {n}! Confiamos cien por ciento en tu manejo.',
     ],
   };
 
@@ -3170,8 +3205,8 @@
       state.radioPrevLap = lap;
       state.radioPrevBest = best;
       state.radioFinalLapSpoken = false;
-      state.radioNextIntervalMs = 22000 + Math.floor(Math.random() * 10000);
-      state.radioLastAt = now - 2000;
+      state.radioNextIntervalMs = 15000 + Math.floor(Math.random() * 5000);
+      state.radioLastAt = now - 1500;
       speakPitCrew(pickLine(RADIO_LINES.start), true);
       return;
     }
@@ -3224,7 +3259,7 @@
 
     // Periodic motivational check-ins from the pit wall
     if (now - state.radioLastAt >= state.radioNextIntervalMs) {
-      state.radioNextIntervalMs = 24000 + Math.floor(Math.random() * 12000);
+      state.radioNextIntervalMs = 18000 + Math.floor(Math.random() * 8000);
       speakPitCrew(pickLine(RADIO_LINES.motivate), false);
     }
   }
