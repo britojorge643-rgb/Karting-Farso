@@ -421,7 +421,13 @@ const staticFiles = new Map([
 ]);
 
 app.get('/', (_req, res) => {
-  res.sendFile(path.join(__dirname, 'index.html'));
+  let html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  const pwa = '<link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0b0f1a"><script>if ("serviceWorker" in navigator) { navigator.serviceWorker.register("/sw.js"); }</script>';
+  if (!html.includes('rel="manifest"')) {
+    html = html.replace('</head>', pwa + '</head>');
+  }
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(html);
 });
 
 app.get('/manifest.webmanifest', (_req, res) => {
