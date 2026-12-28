@@ -358,6 +358,59 @@ app.get('/api/records', (req, res) => {
   return res.json({ pilot, circuits: recordsStore.circuits });
 });
 
+// Pit crew Spanish TTS proxy with in-memory LRU cache (reliable across WebViews/iframes/APKs)
+const ALLOWED_TTS_LANGS = new Set(['es-MX', 'es-ES', 'es-US', 'es-AR', 'es-CL', 'es-CO']);
+const ttsCache = new Map();
+const TTS_CACHE_MAX = 180;
+
+app.get('/api/tts', async (req, res) => {
+  try {
+    const rawText = typeof req.query.text === 'string' ? req.query.text : '';
+    const text = rawText.replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180);
+    if (!text) return res.status(400).json({ error: 'Texto requerido' });
+
+    const rawLang = typeof req.query.lang === 'string' ? req.query.lang.trim() : 'es-MX';
+    const lang = ALLOWED_TTS_LANGS.has(rawLang) ? rawLang : 'es-MX';
+    const cacheKey = `${lang}::${text}`;
+
+    if (ttsCache.has(cacheKey)) {
+      const cached = ttsCache.get(cacheKey);
+      ttsCache.delete(cacheKey);
+      ttsCache.set(cacheKey, cached);
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Content-Length', cached.length);
+      return res.end(cached);
+    }
+
+    const upstream = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(text)}&tl=${encodeURIComponent(lang)}&client=tw-ob`;
+    const r = await fetch(upstream, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
+        Accept: 'audio/mpeg,*/*',
+      },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!r.ok) return res.status(502).json({ error: 'Servicio de voz no disponible' });
+
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (!buf.length || buf.length < 256) return res.status(502).json({ error: 'Audio vacío' });
+
+    if (ttsCache.size >= TTS_CACHE_MAX) {
+      const oldestKey = ttsCache.keys().next().value;
+      if (oldestKey) ttsCache.delete(oldestKey);
+    }
+    ttsCache.set(cacheKey, buf);
+
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Content-Length', buf.length);
+    return res.end(buf);
+  } catch {
+    return res.status(502).json({ error: 'Error generando voz' });
+  }
+});
+
 app.post('/api/records', (req, res) => {
   const pilotName = sanitizePilotName(req.body?.pilotName);
   const pilotKey = pilotName.toLowerCase();
