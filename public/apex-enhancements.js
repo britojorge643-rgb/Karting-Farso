@@ -3921,8 +3921,8 @@
     hideHomeScreen();
     try {
       if (eng.introActive && typeof eng.exitIntro === 'function') eng.exitIntro();
-      if (eng.audio?.unlock) eng.audio.unlock();
-      unlockRadioAudio();
+      try { if (eng.audio?.unlock) eng.audio.unlock(); } catch {}
+      try { unlockRadioAudio(); } catch {}
       const base = { ...(eng.settings || {}) };
       base.circuitId = room.circuitId || 'valencia';
       base.laps = Number.isFinite(Number(room.laps)) ? Math.max(1, Math.min(10, Math.round(Number(room.laps)))) : 3;
@@ -3940,8 +3940,11 @@
       const rawMode = room.worldMode || room.mode || 'race';
       const modeArg = rawMode === 'openWorld' ? 'openWorld' : rawMode === 'practice' ? 'practice' : 'race';
       const cityId = typeof room.cityId === 'string' && room.cityId ? room.cityId : 'san_felipe';
+      const localId = normalizedPlayers.some((p) => p.id === state.wsId)
+        ? state.wsId
+        : (normalizedPlayers[0]?.id || 'player');
       eng.pilotName = getSafePilotName();
-      eng.startOnlineRace(base, state.wsId || normalizedPlayers[0]?.id || 'player', normalizedPlayers, cityId, modeArg);
+      eng.startOnlineRace(base, localId, normalizedPlayers, cityId, modeArg);
       try { eng.handleResize?.(); } catch {}
       refreshTopBar();
       const label = modeArg === 'openWorld'
@@ -4233,7 +4236,7 @@
     if (startBtn) {
       startBtn.onclick = () => {
         try {
-          unlockRadioAudio();
+          try { unlockRadioAudio(); } catch {}
           if (!state.onlineRoom) return;
           if (!isLocalRoomHost(state.onlineRoom)) {
             setOnlineError('Solo el creador de la sala puede iniciar la carrera.');
@@ -4273,7 +4276,7 @@
     if (joinBtn) {
       joinBtn.onclick = () => {
         try {
-          unlockRadioAudio();
+          try { unlockRadioAudio(); } catch {}
           if (trackSel) state.onlineCircuit = trackSel.value;
           if (modeSel) state.onlineMode = modeSel.value;
           if (lapsSel) state.onlineLaps = Number(lapsSel.value) || 3;
@@ -4330,7 +4333,7 @@
     bd.querySelectorAll('[data-join-code]').forEach((b) => {
       b.onclick = () => {
         try {
-          unlockRadioAudio();
+          try { unlockRadioAudio(); } catch {}
           const code = String(b.getAttribute('data-join-code') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
           if (!code) {
             setOnlineError('Código de sala inválido.');
@@ -4368,6 +4371,18 @@
       return null;
     }
     return state.radioAudioCtx;
+  }
+
+  function unlockRadioAudio() {
+    try {
+      const ctx = getRadioAudioCtx();
+      if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        ctx.resume().catch(() => {});
+      }
+      return ctx;
+    } catch {
+      return null;
+    }
   }
 
   function playRadioChirp(kind = 'open') {

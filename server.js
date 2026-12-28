@@ -959,6 +959,10 @@ wssLegacy.on('connection', (ws) => {
           safeSend(ws, { type: 'room:error', message: 'La sala está llena (máximo 12 pilotos).' });
           return;
         }
+        if (room.status === 'racing' && room.worldMode === 'race') {
+          safeSend(ws, { type: 'room:error', message: 'La carrera ya comenzó en esta sala. Espera a que termine o crea una nueva.' });
+          return;
+        }
         leaveLegacyRoom(client);
         client.name = sanitizePilotName(msg.name);
         client.livery = sanitizeLivery(msg.livery);
@@ -968,7 +972,11 @@ wssLegacy.on('connection', (ws) => {
         client.voiceEnabled = false;
         client.roomCode = code;
         room.clients.set(client.id, client);
-        broadcastLegacyRoom(room, { type: 'room:state', room: serializeLegacyRoom(room) });
+        const serialized = serializeLegacyRoom(room);
+        broadcastLegacyRoom(room, { type: 'room:state', room: serialized });
+        if (room.status === 'racing') {
+          safeSend(ws, { type: 'room:start', room: serialized });
+        }
         return;
       }
 
