@@ -101,6 +101,10 @@ function handleFirestoreError(error, operationType, path) {
 }
 
 function emitAuthChanged() {
+  const rawDisplay = currentUser && typeof currentUser.displayName === 'string' ? currentUser.displayName.trim() : '';
+  const rawEmail = currentUser && typeof currentUser.email === 'string' ? currentUser.email.trim() : '';
+  const emailPrefix = rawEmail ? rawEmail.split('@')[0] : '';
+  const rawPhoto = currentUser && typeof currentUser.photoURL === 'string' ? currentUser.photoURL.trim() : '';
   window.dispatchEvent(
     new CustomEvent('apex:auth-changed', {
       detail: {
@@ -109,12 +113,9 @@ function emitAuthChanged() {
         user: currentUser
           ? {
               uid: currentUser.uid,
-              displayName:
-                String(currentUser.displayName || '').trim() ||
-                String(currentUser.email || '').split('@')[0] ||
-                'Piloto',
-              email: String(currentUser.email || ''),
-              photoURL: String(currentUser.photoURL || ''),
+              displayName: rawDisplay || emailPrefix || 'Piloto',
+              email: rawEmail,
+              photoURL: rawPhoto,
               emailVerified: Boolean(currentUser.emailVerified),
             }
           : null,
@@ -148,11 +149,13 @@ async function ensureUserProfile(user, localSeed) {
     handleFirestoreError(error, OperationType.GET, userPath);
   }
 
+  const emailStr = typeof user.email === 'string' ? user.email.trim() : '';
+  const emailPrefix = emailStr ? emailStr.split('@')[0] : '';
   const desiredName = sanitizeDisplayName(
-    user.displayName || localSeed?.name || String(user.email || '').split('@')[0],
+    user.displayName || localSeed?.name || emailPrefix,
     'Piloto'
   );
-  const desiredPhoto = sanitizePhotoUrl(user.photoURL || '');
+  const desiredPhoto = sanitizePhotoUrl(typeof user.photoURL === 'string' ? user.photoURL : '');
 
   if (!snap.exists()) {
     const seedRaces = clampInt(localSeed?.races, 0, 100000, 0);
@@ -161,7 +164,7 @@ async function ensureUserProfile(user, localSeed) {
     const newDoc = {
       ownerId: user.uid,
       displayName: desiredName,
-      email: String(user.email || '').slice(0, 120),
+      email: emailStr.slice(0, 120),
       photoURL: desiredPhoto,
       races: seedRaces,
       wins: seedWins,
@@ -180,12 +183,12 @@ async function ensureUserProfile(user, localSeed) {
     };
   }
 
-  const existing = snap.data();
+  const existing = snap.data() || {};
   return {
-    ownerId: existing.ownerId,
-    displayName: existing.displayName || desiredName,
-    email: existing.email || user.email || '',
-    photoURL: existing.photoURL || desiredPhoto,
+    ownerId: existing.ownerId || user.uid,
+    displayName: sanitizeDisplayName(existing.displayName || desiredName, 'Piloto'),
+    email: typeof existing.email === 'string' && existing.email ? existing.email : emailStr,
+    photoURL: sanitizePhotoUrl(typeof existing.photoURL === 'string' && existing.photoURL ? existing.photoURL : desiredPhoto),
     races: clampInt(existing.races, 0, 100000, 0),
     wins: clampInt(existing.wins, 0, 100000, 0),
     bestLapMs: clampInt(existing.bestLapMs, 0, 600000, 0),
@@ -370,12 +373,17 @@ async function saveRaceRecord({ circuitId, mode, lapMs, position, isRace }) {
   if (shouldUpdateProfile) {
     const userPath = `users/${uid}`;
     try {
+      const emailPrefix = typeof currentUser.email === 'string' ? currentUser.email.split('@')[0] : '';
       await updateDoc(doc(db, 'users', uid), {
         displayName: sanitizeDisplayName(
-          profileData.displayName || currentUser.displayName || String(currentUser.email || '').split('@')[0],
+          profileData.displayName || currentUser.displayName || emailPrefix,
           'Piloto'
         ),
-        photoURL: sanitizePhotoUrl(profileData.photoURL || currentUser.photoURL || ''),
+        photoURL: sanitizePhotoUrl(
+          (typeof profileData.photoURL === 'string' && profileData.photoURL) ||
+            (typeof currentUser.photoURL === 'string' && currentUser.photoURL) ||
+            ''
+        ),
         races: nextRaces,
         wins: nextWins,
         bestLapMs: nextBest,

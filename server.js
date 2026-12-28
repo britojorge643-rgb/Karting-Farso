@@ -533,22 +533,24 @@ const rooms = new Map();
 
 function getPublicRoomSummary() {
   const list = [];
-  for (const [code, room] of rooms.entries()) {
+  for (const [code, room] of legacyRooms.entries()) {
     if (room.clients.size === 0) continue;
     list.push({
       code,
       circuitId: room.circuitId,
-      mode: room.mode,
+      cityId: room.cityId,
+      worldMode: room.worldMode,
+      mode: room.worldMode,
+      laps: room.laps,
+      lighting: room.lighting,
       status: room.status,
       playerCount: room.clients.size,
       players: [...room.clients.values()].map((c) => ({
         id: c.id,
         name: c.name,
         livery: c.livery,
-        lap: c.lastState?.lap || 1,
-        bestLapMs: c.lastState?.bestLapMs ?? null,
-        finished: !!c.lastState?.finished,
         isHost: c.id === room.hostId,
+        voiceEnabled: !!c.voiceEnabled,
       })),
     });
   }
@@ -595,6 +597,13 @@ function safeSend(ws, obj) {
 function broadcastAll(obj) {
   const raw = JSON.stringify(obj);
   for (const client of wss.clients) {
+    if (client.readyState === 1) {
+      try {
+        client.send(raw);
+      } catch {}
+    }
+  }
+  for (const client of wssLegacy.clients) {
     if (client.readyState === 1) {
       try {
         client.send(raw);
@@ -906,142 +915,159 @@ wssLegacy.on('connection', (ws) => {
     if (!msg || typeof msg !== 'object') return;
     const type = String(msg.type || '');
 
-    if (type === 'room:create') {
-      leaveLegacyRoom(client);
-      client.name = sanitizePilotName(msg.name);
-      client.livery = sanitizeLivery(msg.livery);
-      client.teamName = cleanText(msg.teamName, 24, '');
-      client.teamColor = safeColor(msg.teamColor, '#dc2626');
-      client.ready = true;
-      client.voiceEnabled = false;
+    try {
+      if (type === 'room:create') {
+        leaveLegacyRoom(client);
+        client.name = sanitizePilotName(msg.name);
+        client.livery = sanitizeLivery(msg.livery);
+        client.teamName = cleanText(msg.teamName, 24, '');
+        client.teamColor = safeColor(msg.teamColor, '#dc2626');
+        client.ready = true;
+        client.voiceEnabled = false;
 
-      const code = genLegacyCode();
-      const allowedWorld = msg.worldMode === 'openWorld' || msg.worldMode === 'practice' || msg.worldMode === 'race';
-      const room = {
-        code,
-        status: 'lobby',
-        circuitId: cleanText(msg.circuitId, 48, 'valencia'),
-        cityId: cleanText(msg.cityId, 32, 'san_felipe'),
-        worldMode: allowedWorld ? msg.worldMode : 'race',
-        laps: clampNum(msg.laps, 1, 10, 3),
-        lighting: cleanText(msg.lighting, 24, 'day'),
-        hostId: client.id,
-        clients: new Map([[client.id, client]]),
-      };
-      client.roomCode = code;
-      legacyRooms.set(code, room);
-      safeSend(ws, { type: 'room:state', room: serializeLegacyRoom(room) });
-      return;
-    }
-
-    if (type === 'room:join') {
-      const code = cleanText(msg.code, 12, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-      const room = legacyRooms.get(code);
-      if (!room) {
-        safeSend(ws, { type: 'room:error', message: `No se encontró la sala "${code || '---'}".` });
+        const code = genLegacyCode();
+        const allowedWorld = msg.worldMode === 'openWorld' || msg.worldMode === 'practice' || msg.worldMode === 'race';
+        const room = {
+          code,
+          status: 'lobby',
+          circuitId: cleanText(msg.circuitId, 48, 'valencia'),
+          cityId: cleanText(msg.cityId, 32, 'san_felipe'),
+          worldMode: allowedWorld ? msg.worldMode : 'race',
+          laps: clampNum(msg.laps, 1, 10, 3),
+          lighting: cleanText(msg.lighting, 24, 'day'),
+          hostId: client.id,
+          clients: new Map([[client.id, client]]),
+        };
+        client.roomCode = code;
+        legacyRooms.set(code, room);
+        safeSend(ws, { type: 'room:state', room: serializeLegacyRoom(room) });
         return;
       }
-      if (room.clients.size >= 12) {
-        safeSend(ws, { type: 'room:error', message: 'La sala está llena (máximo 12 pilotos).' });
+
+      if (type === 'room:join') {
+        const code = cleanText(msg.code, 12, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        if (!code) {
+          safeSend(ws, { type: 'room:error', message: 'Ingresa un código de sala válido o déjalo vacío para crear una nueva.' });
+          return;
+        }
+        const room = legacyRooms.get(code);
+        if (!room) {
+          safeSend(ws, { type: 'room:error', message: `No se encontró la sala "${code}". Verifica el código.` });
+          return;
+        }
+        if (room.clients.size >= 12) {
+          safeSend(ws, { type: 'room:error', message: 'La sala está llena (máximo 12 pilotos).' });
+          return;
+        }
+        leaveLegacyRoom(client);
+        client.name = sanitizePilotName(msg.name);
+        client.livery = sanitizeLivery(msg.livery);
+        client.teamName = cleanText(msg.teamName, 24, '');
+        client.teamColor = safeColor(msg.teamColor, '#dc2626');
+        client.ready = false;
+        client.voiceEnabled = false;
+        client.roomCode = code;
+        room.clients.set(client.id, client);
+        broadcastLegacyRoom(room, { type: 'room:state', room: serializeLegacyRoom(room) });
         return;
       }
-      leaveLegacyRoom(client);
-      client.name = sanitizePilotName(msg.name);
-      client.livery = sanitizeLivery(msg.livery);
-      client.teamName = cleanText(msg.teamName, 24, '');
-      client.teamColor = safeColor(msg.teamColor, '#dc2626');
-      client.ready = false;
-      client.voiceEnabled = false;
-      client.roomCode = code;
-      room.clients.set(client.id, client);
-      broadcastLegacyRoom(room, { type: 'room:state', room: serializeLegacyRoom(room) });
-      return;
-    }
 
-    if (type === 'room:leave') {
-      leaveLegacyRoom(client);
-      safeSend(ws, { type: 'room:left' });
-      return;
-    }
-
-    if (!client.roomCode) return;
-    const room = legacyRooms.get(client.roomCode);
-    if (!room) return;
-
-    if (type === 'room:updatePlayer') {
-      if (msg.ready !== undefined) client.ready = Boolean(msg.ready);
-      if (msg.name !== undefined) client.name = sanitizePilotName(msg.name);
-      if (msg.livery !== undefined) client.livery = sanitizeLivery(msg.livery);
-      if (msg.teamName !== undefined) client.teamName = cleanText(msg.teamName, 24, '');
-      if (msg.teamColor !== undefined) client.teamColor = safeColor(msg.teamColor, client.teamColor);
-      if (msg.voiceEnabled !== undefined) client.voiceEnabled = Boolean(msg.voiceEnabled);
-      broadcastLegacyRoom(room, { type: 'room:state', room: serializeLegacyRoom(room) });
-      return;
-    }
-
-    if (type === 'room:updateSettings' && client.id === room.hostId) {
-      if (msg.circuitId !== undefined) room.circuitId = cleanText(msg.circuitId, 48, room.circuitId);
-      if (msg.cityId !== undefined) room.cityId = cleanText(msg.cityId, 32, room.cityId);
-      if (msg.worldMode === 'openWorld' || msg.worldMode === 'practice' || msg.worldMode === 'race') {
-        room.worldMode = msg.worldMode;
+      if (type === 'room:leave') {
+        leaveLegacyRoom(client);
+        safeSend(ws, { type: 'room:left' });
+        return;
       }
-      if (msg.laps !== undefined) room.laps = clampNum(msg.laps, 1, 10, room.laps);
-      if (msg.lighting !== undefined) room.lighting = cleanText(msg.lighting, 24, room.lighting);
-      broadcastLegacyRoom(room, { type: 'room:state', room: serializeLegacyRoom(room) });
-      return;
-    }
 
-    if (type === 'room:regenerateCode' && client.id === room.hostId) {
-      const nextCode = genLegacyCode();
-      legacyRooms.delete(room.code);
-      room.code = nextCode;
-      legacyRooms.set(nextCode, room);
-      for (const c of room.clients.values()) c.roomCode = nextCode;
-      broadcastLegacyRoom(room, { type: 'room:state', room: serializeLegacyRoom(room) });
-      return;
-    }
+      if (!client.roomCode) return;
+      const room = legacyRooms.get(client.roomCode);
+      if (!room) return;
 
-    if (type === 'room:start' && client.id === room.hostId) {
-      room.status = 'racing';
-      broadcastLegacyRoom(room, { type: 'room:start', room: serializeLegacyRoom(room) });
-      return;
-    }
-
-    if (type === 'room:backToLobby' && client.id === room.hostId) {
-      room.status = 'lobby';
-      broadcastLegacyRoom(room, { type: 'room:state', room: serializeLegacyRoom(room) });
-      return;
-    }
-
-    if (type === 'race:frame' && msg.frame && typeof msg.frame === 'object') {
-      const frame = { ...msg.frame, id: client.id };
-      broadcastLegacyRoom(room, { type: 'race:frame', frame }, ws);
-      return;
-    }
-
-    if (type === 'voice:signal' && typeof msg.targetId === 'string' && msg.signal) {
-      const target = room.clients.get(msg.targetId);
-      if (target) {
-        safeSend(target.ws, { type: 'voice:signal', fromId: client.id, signal: msg.signal });
+      if (type === 'room:updatePlayer') {
+        if (msg.ready !== undefined) client.ready = Boolean(msg.ready);
+        if (msg.name !== undefined) client.name = sanitizePilotName(msg.name);
+        if (msg.livery !== undefined) client.livery = sanitizeLivery(msg.livery);
+        if (msg.teamName !== undefined) client.teamName = cleanText(msg.teamName, 24, '');
+        if (msg.teamColor !== undefined) client.teamColor = safeColor(msg.teamColor, client.teamColor);
+        if (msg.voiceEnabled !== undefined) client.voiceEnabled = Boolean(msg.voiceEnabled);
+        broadcastLegacyRoom(room, { type: 'room:state', room: serializeLegacyRoom(room) });
+        return;
       }
-      return;
-    }
 
-    if (type === 'team:callout') {
-      const text = cleanText(msg.text, 120, '');
-      if (!text) return;
-      const myTeam = client.teamName.toLowerCase();
-      for (const c of room.clients.values()) {
-        if (c.ws === ws) continue;
-        if (myTeam && c.teamName.toLowerCase() !== myTeam) continue;
-        safeSend(c.ws, {
-          type: 'team:callout',
-          fromId: client.id,
-          fromName: client.name,
-          teamName: client.teamName,
-          text,
-        });
+      if (type === 'room:updateSettings' && client.id === room.hostId) {
+        if (msg.circuitId !== undefined) room.circuitId = cleanText(msg.circuitId, 48, room.circuitId);
+        if (msg.cityId !== undefined) room.cityId = cleanText(msg.cityId, 32, room.cityId);
+        if (msg.worldMode === 'openWorld' || msg.worldMode === 'practice' || msg.worldMode === 'race') {
+          room.worldMode = msg.worldMode;
+        }
+        if (msg.laps !== undefined) room.laps = clampNum(msg.laps, 1, 10, room.laps);
+        if (msg.lighting !== undefined) room.lighting = cleanText(msg.lighting, 24, room.lighting);
+        broadcastLegacyRoom(room, { type: 'room:state', room: serializeLegacyRoom(room) });
+        return;
       }
+
+      if (type === 'room:regenerateCode' && client.id === room.hostId) {
+        const nextCode = genLegacyCode();
+        legacyRooms.delete(room.code);
+        room.code = nextCode;
+        legacyRooms.set(nextCode, room);
+        for (const c of room.clients.values()) c.roomCode = nextCode;
+        broadcastLegacyRoom(room, { type: 'room:state', room: serializeLegacyRoom(room) });
+        return;
+      }
+
+      if (type === 'room:start') {
+        if (client.id !== room.hostId) {
+          safeSend(ws, { type: 'room:error', message: 'Solo el creador de la sala puede iniciar la carrera.' });
+          return;
+        }
+        if (room.clients.size < 2) {
+          safeSend(ws, { type: 'room:error', message: 'Se necesitan al menos 2 corredores para iniciar la carrera.' });
+          return;
+        }
+        room.status = 'racing';
+        broadcastLegacyRoom(room, { type: 'room:start', room: serializeLegacyRoom(room) });
+        return;
+      }
+
+      if (type === 'room:backToLobby' && client.id === room.hostId) {
+        room.status = 'lobby';
+        broadcastLegacyRoom(room, { type: 'room:state', room: serializeLegacyRoom(room) });
+        return;
+      }
+
+      if (type === 'race:frame' && msg.frame && typeof msg.frame === 'object') {
+        const frame = { ...msg.frame, id: client.id };
+        broadcastLegacyRoom(room, { type: 'race:frame', frame }, ws);
+        return;
+      }
+
+      if (type === 'voice:signal' && typeof msg.targetId === 'string' && msg.signal) {
+        const target = room.clients.get(msg.targetId);
+        if (target) {
+          safeSend(target.ws, { type: 'voice:signal', fromId: client.id, signal: msg.signal });
+        }
+        return;
+      }
+
+      if (type === 'team:callout') {
+        const text = cleanText(msg.text, 120, '');
+        if (!text) return;
+        const myTeam = client.teamName.toLowerCase();
+        for (const c of room.clients.values()) {
+          if (c.ws === ws) continue;
+          if (myTeam && c.teamName.toLowerCase() !== myTeam) continue;
+          safeSend(c.ws, {
+            type: 'team:callout',
+            fromId: client.id,
+            fromName: client.name,
+            teamName: client.teamName,
+            text,
+          });
+        }
+      }
+    } catch (err) {
+      console.error('Error en sala /ws:', err);
+      safeSend(ws, { type: 'room:error', message: 'Error interno al procesar la solicitud de sala. Intenta de nuevo.' });
     }
   });
 

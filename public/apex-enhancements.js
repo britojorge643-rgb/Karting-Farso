@@ -5,11 +5,16 @@
   const STORAGE_CTRL = 'apexControlMode';
   const STORAGE_RECORDS = 'apexPilotRecords';
   const STORAGE_CREATOR_TOKEN = 'apexCreatorToken';
+  const STORAGE_CAREER = 'apexWorldTourCareerV1';
 
   const state = {
     pilotName: (localStorage.getItem(STORAGE_PILOT) || '').trim() || 'Piloto',
     controlMode: localStorage.getItem(STORAGE_CTRL) || 'arrows', // 'arrows' | 'wheel' | 'tilt'
     records: safeReadJson(STORAGE_RECORDS, { name: 'Piloto', races: 0, wins: 0, bestLapMs: null, bestByCircuit: {} }),
+    career: null,
+    activeCareerSession: null,
+    lastCareerReport: null,
+    careerResetConfirm: false,
     customTracks: [],
     creatorToken: sessionStorage.getItem(STORAGE_CREATOR_TOKEN) || '',
     creatorEmail: '',
@@ -26,8 +31,11 @@
     onlineMode: 'race',
     onlineCircuit: 'valencia',
     onlineLaps: 3,
-    onlineRoomCode: 'PUBLICA',
-    openModal: null, // null | 'creator' | 'online' | 'customTracks' | 'history'
+    onlineRoomCode: '',
+    onlineError: '',
+    onlineBusy: false,
+    onlinePendingTimer: null,
+    openModal: null, // null | 'creator' | 'online' | 'customTracks' | 'history' | 'career' | 'careerResult'
     hudMsg: '',
     hudMsgTimer: null,
     googleUser: null,
@@ -288,7 +296,7 @@
       .apex-home-actions {
         grid-column: 1 / -1;
         display: grid;
-        grid-template-columns: 1.5fr 1fr 1fr;
+        grid-template-columns: 1.35fr 1.15fr 1fr 1fr;
         gap: 8px;
       }
       .apex-home-extras {
@@ -973,6 +981,190 @@
         margin-bottom: 6px;
         font-size: 12px;
       }
+
+      /* World Tour Career Mode (Modo Historia) */
+      .apex-btn-story {
+        background: linear-gradient(135deg, #0284c7, #0369a1);
+        border: 1px solid rgba(56,189,248,0.55);
+        color: #f8fafc;
+        box-shadow: 0 4px 14px rgba(2,132,199,0.28);
+      }
+      .apex-btn-story:hover { background: linear-gradient(135deg, #0ea5e9, #0284c7); }
+      .apex-chip-btn.story {
+        background: rgba(12,74,110,0.92);
+        border-color: rgba(56,189,248,0.55);
+        color: #e0f2fe;
+      }
+      .apex-career-shell {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .apex-career-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 10px;
+        font-size: 12px;
+        color: #94a3b8;
+      }
+      .apex-career-meta strong { color: #f8fafc; font-weight: 700; }
+      .apex-career-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding-bottom: 12px;
+        border-bottom: 1px solid rgba(255,255,255,0.08);
+      }
+      .apex-career-team {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+      .apex-career-swatch {
+        width: 10px;
+        height: 36px;
+        border-radius: 3px;
+        flex-shrink: 0;
+      }
+      .apex-career-xp {
+        min-width: 170px;
+        text-align: right;
+      }
+      .apex-career-bar {
+        width: 100%;
+        height: 7px;
+        background: #1a2232;
+        border-radius: 99px;
+        overflow: hidden;
+        margin-top: 5px;
+      }
+      .apex-career-bar > div {
+        height: 100%;
+        background: linear-gradient(90deg, #38bdf8, #facc15);
+        transition: width 0.35s ease;
+      }
+      .apex-career-assign {
+        display: grid;
+        grid-template-columns: 1fr 148px;
+        gap: 14px;
+        align-items: center;
+        background: #111722;
+        border: 1px solid rgba(255,255,255,0.10);
+        border-radius: 12px;
+        padding: 15px 16px;
+      }
+      .apex-career-svg {
+        width: 100%;
+        height: 92px;
+        background: #0b0f17;
+        border: 1px solid rgba(255,255,255,0.07);
+        border-radius: 9px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 8px;
+      }
+      .apex-career-steps {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 6px;
+        margin-top: 10px;
+      }
+      .apex-career-step {
+        padding: 6px 8px;
+        border-radius: 7px;
+        font-size: 11px;
+        background: #0d121c;
+        border: 1px solid rgba(255,255,255,0.07);
+        color: #64748b;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+      }
+      .apex-career-step.done {
+        color: #86efac;
+        border-color: rgba(74,222,128,0.28);
+        background: rgba(20,83,45,0.22);
+      }
+      .apex-career-step.active {
+        color: #f8fafc;
+        border-color: rgba(56,189,248,0.52);
+        background: rgba(12,74,110,0.34);
+        font-weight: 700;
+      }
+      .apex-career-offer {
+        background: #131c2b;
+        border: 1px solid rgba(250,204,21,0.36);
+        border-radius: 11px;
+        padding: 12px 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .apex-career-route {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 6px;
+      }
+      .apex-career-stop {
+        padding: 7px 8px;
+        border-radius: 8px;
+        background: #0d121b;
+        border: 1px solid rgba(255,255,255,0.06);
+        font-size: 11px;
+        color: #64748b;
+        line-height: 1.25;
+      }
+      .apex-career-stop.done {
+        color: #94a3b8;
+        border-color: rgba(74,222,128,0.24);
+      }
+      .apex-career-stop.current {
+        color: #f8fafc;
+        background: #142033;
+        border-color: rgba(56,189,248,0.55);
+      }
+      .apex-career-stop .stop-num {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 10px;
+        color: #475569;
+      }
+      .apex-career-stop.done .stop-num { color: #4ade80; }
+      .apex-career-stop.current .stop-num { color: #38bdf8; }
+      #apex-career-practice-bar {
+        position: fixed;
+        top: 52px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 9450;
+        display: none;
+        align-items: center;
+        gap: 12px;
+        background: rgba(11,14,20,0.88);
+        border: 1px solid rgba(56,189,248,0.45);
+        border-radius: 10px;
+        padding: 6px 12px;
+        color: #f8fafc;
+        font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+        font-size: 12px;
+        backdrop-filter: blur(8px);
+        max-width: calc(100vw - 24px);
+      }
+      #apex-career-practice-bar.visible { display: flex; }
+      @media (max-width: 680px) {
+        .apex-career-top { flex-direction: column; align-items: flex-start; gap: 8px; }
+        .apex-career-xp { min-width: 0; width: 100%; text-align: left; }
+        .apex-career-assign { grid-template-columns: 1fr; }
+        .apex-career-svg { height: 74px; }
+        .apex-career-route { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .apex-home-actions { grid-template-columns: 1fr 1fr; }
+      }
     `;
     document.head.appendChild(style);
   }
@@ -1129,7 +1321,8 @@
           </div>
 
           <div class="apex-home-actions">
-            <button id="apex-enter-btn" type="button" class="apex-btn apex-btn-primary" style="padding:10px 12px;font-size:14.5px">ENTRAR A LA PISTA</button>
+            <button id="apex-enter-btn" type="button" class="apex-btn apex-btn-primary" style="padding:10px 12px;font-size:14px">ENTRAR A LA PISTA</button>
+            <button id="apex-home-story-btn" type="button" class="apex-btn apex-btn-story" style="font-size:12px;padding:9px 8px">MODO HISTORIA</button>
             <button id="apex-home-online-btn" type="button" class="apex-btn apex-btn-green" style="font-size:12px;padding:9px 8px">MODO ONLINE</button>
             <button id="apex-home-creator-btn" type="button" class="apex-btn apex-btn-amber" style="font-size:12px;padding:9px 8px">MODO CREADOR</button>
           </div>
@@ -1161,6 +1354,10 @@
     });
 
     document.getElementById('apex-enter-btn').addEventListener('click', enterGame);
+    document.getElementById('apex-home-story-btn').addEventListener('click', () => {
+      syncPilotToEngine(inp.value);
+      openCareerModal();
+    });
     document.getElementById('apex-home-online-btn').addEventListener('click', () => {
       syncPilotToEngine(inp.value);
       openOnlineModal();
@@ -1214,10 +1411,11 @@
     if (!slot) return;
 
     if (state.googleUser) {
-      const safeEmail = String(state.googleUser.email || '');
-      const emailPrefix = safeEmail.split('@')[0] || '';
-      const safeDisplayName = String(state.googleUser.displayName || emailPrefix || state.pilotName || 'Piloto');
-      const safePhoto = String(state.googleUser.photoURL || '');
+      const safeEmail = typeof state.googleUser.email === 'string' ? state.googleUser.email.trim() : '';
+      const emailPrefix = safeEmail ? safeEmail.split('@')[0] : '';
+      const rawDisplay = typeof state.googleUser.displayName === 'string' ? state.googleUser.displayName.trim() : '';
+      const safeDisplayName = rawDisplay || emailPrefix || (typeof state.pilotName === 'string' ? state.pilotName.trim() : '') || 'Piloto';
+      const safePhoto = typeof state.googleUser.photoURL === 'string' ? state.googleUser.photoURL.trim() : '';
       const initial = (safeDisplayName || 'P').charAt(0).toUpperCase();
       const avatarHtml = safePhoto && /^https?:\/\//i.test(safePhoto)
         ? `<img class="apex-avatar" src="${escapeHtml(safePhoto)}" alt="" referrerpolicy="no-referrer" />`
@@ -1694,8 +1892,10 @@
     const googleChip = state.googleUser
       ? `<button type="button" class="apex-chip-btn google" id="apex-tb-google" title="Ver historial en la nube">● NUBE</button>`
       : `<button type="button" class="apex-chip-btn" id="apex-tb-google" title="Entrar con Google para guardar siempre">GOOGLE</button>`;
+    const cLvl = getCareerLevel(ensureCareer().xp);
     bar.innerHTML = `
       <button type="button" class="apex-chip-btn" id="apex-tb-home" title="Cambiar piloto / stats">${escapeHtml(state.pilotName)} · ${fmtTime(state.records.bestLapMs)}</button>
+      <button type="button" class="apex-chip-btn story" id="apex-tb-story" title="Modo Historia · Gira Mundial a F1">GIRA F1 · N${cLvl}</button>
       ${googleChip}
       <button type="button" class="apex-chip-btn" id="apex-tb-mode" title="Cambiar modo de conducción">${modeLabel}</button>
       ${customBtn}
@@ -1711,6 +1911,7 @@
         scr.style.display = 'flex';
       }
     };
+    bar.querySelector('#apex-tb-story').onclick = openCareerModal;
     bar.querySelector('#apex-tb-google').onclick = () => {
       if (state.googleUser) openHistoryModal();
       else handleGoogleSignIn();
@@ -1882,10 +2083,809 @@
   }
 
   function closeModal() {
+    if (state.onlinePendingTimer) {
+      clearTimeout(state.onlinePendingTimer);
+      state.onlinePendingTimer = null;
+    }
+    state.onlineBusy = false;
     state.openModal = null;
     const bd = getModalBackdrop();
     bd.classList.remove('open');
     bd.innerHTML = '';
+  }
+
+  // World Tour Career Mode (Modo Historia · Gira Mundial a la Fórmula 1)
+  const CAREER_TRACK_SVGS = {
+    valencia: 'M 20,42 L 20,27 L 20,12 L 29,5 L 46,7 L 52,18 L 40,26 L 46,35 L 62,37 L 67,48 L 57,56 L 39,57 L 25,52 Z',
+    monza: 'M 20,44 L 20,29 L 20,10 L 28,5 L 46,6 L 62,14 L 67,29 L 55,38 L 62,48 L 52,57 L 33,58 L 22,52 Z',
+    monaco: 'M 21,44 L 21,28 L 21,13 L 32,6 L 48,8 L 60,18 L 52,24 L 64,33 L 70,44 L 57,51 L 48,46 L 43,55 L 29,57 L 22,51 Z',
+    silverstone: 'M 21,44 L 21,28 L 19,12 L 31,5 L 49,7 L 44,16 L 59,18 L 69,26 L 62,34 L 73,43 L 66,54 L 47,58 L 32,52 L 23,52 Z',
+    spa: 'M 23,46 L 23,32 L 18,22 L 25,13 L 19,4 L 35,2 L 54,6 L 68,14 L 61,25 L 74,34 L 66,45 L 55,51 L 44,48 L 37,55 L 27,53 Z',
+    km42: 'M41.8 57.1 L37.7 56.9 L33.7 56.3 L30.0 55.1 L26.6 53.0 L23.5 50.6 L20.9 47.6 L19.4 44.1 L19.0 40.1 L19.3 36.1 L19.7 32.0 L20.0 27.9 L20.1 23.8 L20.0 19.6 L20.3 15.6 L21.2 11.7 L23.0 8.3 L26.0 6.1 L29.8 5.0 L33.9 4.7 L38.0 4.8 L42.1 5.2 L45.7 6.3 L48.2 8.8 L48.8 12.4 L47.5 15.9 L44.7 18.1 L41.3 17.9 L39.1 15.2 L37.4 12.0 L34.5 10.8 L31.4 12.4 L29.7 15.6 L30.1 19.3 L31.9 22.8 L34.3 26.0 L37.1 29.0 L39.7 32.1 L42.1 35.3 L44.4 38.6 L46.7 41.8 L49.4 44.0 L52.3 43.2 L54.5 40.1 L55.3 36.3 L55.1 32.4 L55.0 28.3 L55.8 24.5 L58.1 21.6 L61.5 20.4 L64.3 21.9 L65.1 25.3 L64.2 29.1 L62.5 32.6 L61.0 36.2 L60.1 40.0 L59.4 44.0 L58.0 47.6 L55.6 50.4 L52.1 51.6 L48.5 50.6 L45.4 48.3 L42.5 45.4 L39.2 43.6 L35.8 44.2 L32.5 45.8 L29.3 45.2 L27.5 42.3 L28.1 38.7 L30.4 35.6 L33.6 33.3 L37.1 31.1 L40.6 28.8 L43.9 26.3 L46.9 23.5 L49.4 20.4 L51.7 17.2 L54.1 14.0 L57.0 11.2 L60.4 9.7 L64.3 9.5 L68.0 10.6 L70.9 13.0 L72.4 16.6 L72.9 20.6 L73.0 24.8 L72.7 28.9 L71.9 32.7 L69.9 35.9 L67.1 38.7 L65.9 41.9 L67.0 45.4 L68.2 49.0 L67.8 52.8 L65.8 55.8 L62.4 57.2 L58.4 57.3 L54.3 57.2 L50.2 57.2 L46.0 57.2 Z',
+  };
+
+  const F1_POINTS_TABLE = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
+
+  const CAREER_TEAMS = [
+    {
+      id: 'barrio_viejo',
+      tier: 1,
+      name: 'Escudería Barrio Viejo',
+      category: 'Karting Club · Último equipo',
+      pitch: 'Presupuesto mínimo y chasis gastado. Tu punto de partida desde cero.',
+      goalText: 'Sumar experiencia y demostrar ritmo',
+      reqLevel: 0,
+      reqPoints: 0,
+      chassisBodyId: 'classic',
+      upgrades: { engine: 1, tires: 1, brakes: 1, chassis: 1 },
+      colors: { primary: '#64748b', secondary: '#1e293b', accent: '#cbd5e1', number: '99' },
+      rating: 42,
+    },
+    {
+      id: 'rapido_sur',
+      tier: 2,
+      name: 'Rápido Sur Racing',
+      category: 'Karting Regional',
+      pitch: 'Vieron tu progreso en pista y te ofrecen un chasis revisado con mejor motor.',
+      goalText: 'Pelear Top 5 en la gira regional',
+      reqLevel: 1,
+      reqPoints: 15,
+      chassisBodyId: 'classic',
+      upgrades: { engine: 2, tires: 2, brakes: 2, chassis: 1 },
+      colors: { primary: '#16a34a', secondary: '#0f172a', accent: '#facc15', number: '72' },
+      rating: 58,
+    },
+    {
+      id: 'toro_norte',
+      tier: 3,
+      name: 'Toro Norte FIA',
+      category: 'Serie Internacional FIA',
+      pitch: 'Equipo oficial europeo con ingenieros de pista y telemetría profesional.',
+      goalText: 'Luchar por podios en Europa',
+      reqLevel: 2,
+      reqPoints: 45,
+      chassisBodyId: 'enduro',
+      upgrades: { engine: 3, tires: 3, brakes: 2, chassis: 2 },
+      colors: { primary: '#0284c7', secondary: '#082f49', accent: '#38bdf8', number: '41' },
+      rating: 71,
+    },
+    {
+      id: 'papaya_academy',
+      tier: 4,
+      name: 'Papaya Junior Academy',
+      category: 'Academia Fórmula',
+      pitch: 'Programa oficial de talentos rumbo a la Fórmula 1 con aerodinámica mejorada.',
+      goalText: 'Terminar Top 3 en el calendario internacional',
+      reqLevel: 4,
+      reqPoints: 90,
+      chassisBodyId: 'enduro',
+      upgrades: { engine: 3, tires: 4, brakes: 3, chassis: 3 },
+      colors: { primary: '#ea580c', secondary: '#18181b', accent: '#38bdf8', number: '24' },
+      rating: 82,
+    },
+    {
+      id: 'veloce_f1',
+      tier: 5,
+      comingSoon: true,
+      name: 'Veloce Scuderia F1',
+      category: 'Fórmula 1 · Próximamente',
+      pitch: 'Disponible en una futura actualización de Fórmula 1.',
+      goalText: 'Próximamente',
+      reqLevel: 6,
+      reqPoints: 145,
+      chassisBodyId: 'aero',
+      upgrades: { engine: 4, tires: 4, brakes: 4, chassis: 4 },
+      colors: { primary: '#c81d25', secondary: '#14171f', accent: '#f5b700', number: '16' },
+      rating: 91,
+    },
+    {
+      id: 'apex_works_f1',
+      tier: 6,
+      comingSoon: true,
+      name: 'Apex Carbon Works F1',
+      category: 'Fórmula 1 · Próximamente',
+      pitch: 'Disponible en una futura actualización de Fórmula 1.',
+      goalText: 'Próximamente',
+      reqLevel: 8,
+      reqPoints: 200,
+      chassisBodyId: 'aero',
+      upgrades: { engine: 5, tires: 5, brakes: 5, chassis: 5 },
+      colors: { primary: '#0ea5e9', secondary: '#090d16', accent: '#22d3ee', number: '01' },
+      rating: 99,
+    },
+  ];
+
+  const WORLD_TOUR_CALENDAR = [
+    { round: 1, season: 1, seasonName: 'Copa Karting Club', country: 'España', city: 'Cheste', eventName: 'Open de Valencia', circuitId: 'valencia', lighting: 'day', laps: 3, aiCount: 7, difficulty: 'amateur', targetPos: 5, targetLapMs: 43000 },
+    { round: 2, season: 1, seasonName: 'Copa Karting Club', country: 'Chile', city: 'KM42', eventName: 'Gran Premio del Sur', circuitId: 'km42', lighting: 'sunset', laps: 3, aiCount: 8, difficulty: 'amateur', targetPos: 4, targetLapMs: 45000 },
+    { round: 3, season: 1, seasonName: 'Copa Karting Club', country: 'Italia', city: 'Lombardía', eventName: 'Trofeo de Monza', circuitId: 'monza', lighting: 'day', laps: 3, aiCount: 9, difficulty: 'amateur', targetPos: 3, targetLapMs: 40000 },
+    { round: 4, season: 1, seasonName: 'Copa Karting Club', country: 'Reino Unido', city: 'Northampton', eventName: 'Copa Silverstone', circuitId: 'silverstone', lighting: 'sunset', laps: 3, aiCount: 10, difficulty: 'pro', targetPos: 3, targetLapMs: 46000 },
+    { round: 5, season: 2, seasonName: 'Serie Internacional FIA', country: 'España', city: 'Cheste', eventName: 'Nocturna de Valencia', circuitId: 'valencia', lighting: 'night', laps: 4, aiCount: 11, difficulty: 'pro', targetPos: 3, targetLapMs: 39000 },
+    { round: 6, season: 2, seasonName: 'Serie Internacional FIA', country: 'Italia', city: 'Lombardía', eventName: 'Masters de Monza', circuitId: 'monza', lighting: 'sunset', laps: 4, aiCount: 12, difficulty: 'pro', targetPos: 3, targetLapMs: 37000 },
+    { round: 7, season: 2, seasonName: 'Serie Internacional FIA', country: 'Mónaco', city: 'Montecarlo', eventName: 'Clásico de Montecarlo', circuitId: 'monaco', lighting: 'day', laps: 4, aiCount: 12, difficulty: 'pro', targetPos: 2, targetLapMs: 42000 },
+    { round: 8, season: 2, seasonName: 'Serie Internacional FIA', country: 'Bélgica', city: 'Ardenas', eventName: 'Gran Final en Spa', circuitId: 'spa', lighting: 'sunset', laps: 4, aiCount: 14, difficulty: 'pro', targetPos: 1, targetLapMs: 49000 },
+  ];
+
+  function createFreshCareer() {
+    return {
+      version: 1,
+      xp: 0,
+      points: 0,
+      teamId: 'barrio_viejo',
+      roundIndex: 0, // 0..11
+      stage: 'practice', // 'practice' | 'race'
+      practiceDone: false,
+      practiceBestMs: null,
+      champion: false,
+      racesCompleted: 0,
+      wins: 0,
+      podiums: 0,
+      declinedOffers: [],
+      results: [], // { round, country, eventName, position, points, xp, bestLapMs, teamName, hitObjective }
+      contractHistory: [{ teamId: 'barrio_viejo', round: 1 }],
+    };
+  }
+
+  function ensureCareer() {
+    if (!state.career) {
+      const saved = safeReadJson(STORAGE_CAREER, null);
+      if (saved && saved.version === 1 && typeof saved.roundIndex === 'number') {
+        state.career = { ...createFreshCareer(), ...saved };
+      } else {
+        state.career = createFreshCareer();
+      }
+    }
+    // Keep progress inside current playable Karting/Academia tour (F1 is a future update)
+    const curTeam = getCareerTeam(state.career.teamId);
+    if (curTeam.comingSoon) {
+      state.career.teamId = 'papaya_academy';
+    }
+    if (state.career.roundIndex >= WORLD_TOUR_CALENDAR.length) {
+      state.career.roundIndex = WORLD_TOUR_CALENDAR.length - 1;
+      state.career.stage = 'race';
+      state.career.practiceDone = true;
+    }
+    return state.career;
+  }
+
+  function saveCareer() {
+    try {
+      localStorage.setItem(STORAGE_CAREER, JSON.stringify(ensureCareer()));
+    } catch {}
+    refreshTopBar();
+  }
+
+  function getCareerLevel(xp) {
+    return Math.max(0, Math.floor((Number(xp) || 0) / 150));
+  }
+
+  function getCareerTeam(teamId) {
+    return CAREER_TEAMS.find((t) => t.id === teamId) || CAREER_TEAMS[0];
+  }
+
+  function getLightingLabel(l) {
+    if (l === 'night') return 'Nocturno';
+    if (l === 'sunset') return 'Atardecer';
+    return 'Día';
+  }
+
+  function getAvailableContractOffers(career) {
+    const curTeam = getCareerTeam(career.teamId);
+    const lvl = getCareerLevel(career.xp);
+    const declined = Array.isArray(career.declinedOffers) ? career.declinedOffers : [];
+    const nextOnly = CAREER_TEAMS.find(
+      (t) =>
+        !t.comingSoon &&
+        t.tier === curTeam.tier + 1 &&
+        !declined.includes(t.id) &&
+        lvl >= t.reqLevel &&
+        career.points >= t.reqPoints
+    );
+    return nextOnly ? [nextOnly] : [];
+  }
+
+  function signCareerContract(teamId) {
+    const career = ensureCareer();
+    const target = CAREER_TEAMS.find((t) => t.id === teamId && !t.comingSoon);
+    if (!target) return;
+    career.teamId = target.id;
+    career.contractHistory = Array.isArray(career.contractHistory) ? career.contractHistory : [];
+    career.contractHistory.push({ teamId: target.id, round: Math.min(WORLD_TOUR_CALENDAR.length, career.roundIndex + 1) });
+    career.declinedOffers = (career.declinedOffers || []).filter((id) => id !== target.id);
+    saveCareer();
+    const eng = getEngine();
+    if (eng) {
+      eng.customStyle = { ...target.colors };
+      eng.upgrades = { ...target.upgrades };
+    }
+    showToast(`¡Contrato firmado con ${target.name}!`);
+    openCareerModal();
+  }
+
+  function declineCareerOffer(teamId) {
+    const career = ensureCareer();
+    career.declinedOffers = Array.isArray(career.declinedOffers) ? career.declinedOffers : [];
+    if (!career.declinedOffers.includes(teamId)) career.declinedOffers.push(teamId);
+    saveCareer();
+    showToast('Oferta rechazada. Seguirás con tu escudería actual.');
+    openCareerModal();
+  }
+
+  function resetCareer() {
+    state.career = createFreshCareer();
+    state.activeCareerSession = null;
+    state.lastCareerReport = null;
+    state.careerResetConfirm = false;
+    saveCareer();
+    showToast('Gira Mundial reiniciada desde Nivel 0.');
+    openCareerModal();
+  }
+
+  function buildCareerPracticeBar() {
+    if (document.getElementById('apex-career-practice-bar')) return;
+    const bar = document.createElement('div');
+    bar.id = 'apex-career-practice-bar';
+    bar.innerHTML = `
+      <div id="apex-cp-text" style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
+      <button type="button" class="apex-tool-btn" id="apex-cp-finish" style="font-size:11px;padding:4px 9px;white-space:nowrap;color:#38bdf8;border-color:rgba(56,189,248,0.45)">Finalizar práctica</button>
+    `;
+    document.body.appendChild(bar);
+    bar.querySelector('#apex-cp-finish').onclick = () => {
+      if (state.activeCareerSession && state.activeCareerSession.stage === 'practice') {
+        completeCareerPracticeSession(true);
+      }
+    };
+  }
+
+  function updateCareerPracticeHud(eng, activeRace) {
+    const bar = document.getElementById('apex-career-practice-bar');
+    if (!bar) return;
+    const sess = state.activeCareerSession;
+    const show = Boolean(activeRace && sess && sess.stage === 'practice' && !sess.completed && eng && !eng.isOnlineRace);
+    bar.classList.toggle('visible', show);
+    if (!show) return;
+
+    const pk = Array.isArray(eng.karts) ? eng.karts.find((k) => k?.state?.isPlayer) : null;
+    const st = pk?.state;
+    const targetLaps = sess.practiceLaps || 2;
+    const curLap = Math.max(1, Math.min(targetLaps, Number(st?.lap) || 1));
+    const bestMs = Number(st?.bestLapMs) || 0;
+    const txt = bar.querySelector('#apex-cp-text');
+    if (txt) {
+      txt.textContent = `Entrenamiento · Vuelta ${curLap}/${targetLaps} · Meta ${fmtTime(sess.targetLapMs)}${bestMs > 0 ? ` · Mejor ${fmtTime(bestMs)}` : ''}`;
+    }
+
+    // Track completed training laps automatically (timeTrial runs indefinitely in engine)
+    if (st && Number(st.lap) > targetLaps && !sess.completed) {
+      completeCareerPracticeSession(false);
+    }
+  }
+
+  function startAssignedCareerSession() {
+    const career = ensureCareer();
+    if (career.champion && career.roundIndex >= WORLD_TOUR_CALENDAR.length) {
+      openCareerModal();
+      return;
+    }
+    const rIdx = Math.max(0, Math.min(WORLD_TOUR_CALENDAR.length - 1, career.roundIndex));
+    const round = WORLD_TOUR_CALENDAR[rIdx];
+    const team = getCareerTeam(career.teamId);
+    const stage = career.stage === 'race' ? 'race' : 'practice';
+    const eng = getEngine();
+    if (!eng || typeof eng.startRace !== 'function') {
+      showToast('El simulador aún se está cargando. Intenta en un segundo.');
+      return;
+    }
+
+    // Ensure assigned circuit exists
+    const avail = getAllTracks();
+    const circuitId = avail.some((t) => t.id === round.circuitId) ? round.circuitId : 'valencia';
+
+    // Apply team livery, number & real mechanical performance for this team tier
+    eng.pilotName = state.pilotName;
+    eng.customStyle = { ...team.colors };
+    eng.upgrades = { ...team.upgrades };
+
+    state.activeCareerSession = {
+      roundIndex: rIdx,
+      round: round.round,
+      stage,
+      teamId: team.id,
+      circuitId,
+      targetLapMs: round.targetLapMs,
+      targetPos: round.targetPos,
+      practiceLaps: 2,
+      completed: false,
+      startedAt: Date.now(),
+    };
+
+    closeModal();
+    hideHomeScreen();
+    if (state.controlMode === 'tilt') enableTilt();
+
+    const baseSettings = {
+      circuitId,
+      mode: stage === 'practice' ? 'timeTrial' : 'story',
+      difficulty: round.difficulty,
+      liveryId: 'custom',
+      lighting: round.lighting,
+      transmission: eng.settings?.transmission || 'auto',
+      laps: stage === 'practice' ? 2 : round.laps,
+      chassisBodyId: team.chassisBodyId || 'classic',
+      aiCount: stage === 'practice' ? 0 : round.aiCount,
+      useQualifying: stage === 'race',
+    };
+
+    try {
+      if (typeof eng.onRaceFinished === 'function' && !eng.__apexCareerHooked) {
+        eng.__apexCareerHooked = true;
+        const origFinished = eng.onRaceFinished.bind(eng);
+        eng.onRaceFinished = (payload) => {
+          try {
+            if (state.activeCareerSession && state.activeCareerSession.stage === 'race') {
+              handleCareerRaceFinished(payload);
+            }
+          } catch (err) {
+            console.warn('Career finish handler skipped:', err?.message || err);
+          }
+          return origFinished(payload);
+        };
+      }
+      eng.startRace(baseSettings);
+      showToast(
+        stage === 'practice'
+          ? `Entrenamiento asignado · ${round.country} (${team.name})`
+          : `Clasificación y Carrera · ${round.eventName}`
+      );
+    } catch (err) {
+      state.activeCareerSession = null;
+      showToast(`No se pudo iniciar la etapa: ${err?.message || 'error'}`);
+      openCareerModal();
+    }
+  }
+
+  function completeCareerPracticeSession(endedEarly) {
+    const sess = state.activeCareerSession;
+    if (!sess || sess.completed || sess.stage !== 'practice') return;
+    sess.completed = true;
+
+    const eng = getEngine();
+    const pk = Array.isArray(eng?.karts) ? eng.karts.find((k) => k?.state?.isPlayer) : null;
+    const bestMs = Number(pk?.state?.bestLapMs) > 0 ? Math.round(Number(pk.state.bestLapMs)) : null;
+    const prevCareer = ensureCareer();
+    const round = WORLD_TOUR_CALENDAR[sess.roundIndex] || WORLD_TOUR_CALENDAR[0];
+    const team = getCareerTeam(prevCareer.teamId);
+    const hitTarget = Boolean(bestMs && bestMs <= round.targetLapMs);
+    const oldLevel = getCareerLevel(prevCareer.xp);
+    const xpGain = endedEarly ? (bestMs ? 20 : 12) : (hitTarget ? 45 : 30);
+
+    prevCareer.xp += xpGain;
+    prevCareer.practiceDone = true;
+    prevCareer.practiceBestMs = bestMs;
+    prevCareer.stage = 'race';
+    saveCareer();
+
+    const newLevel = getCareerLevel(prevCareer.xp);
+    const newOffers = getAvailableContractOffers(prevCareer);
+    state.activeCareerSession = null;
+
+    try { eng?.returnToMenu?.(); } catch {}
+
+    state.lastCareerReport = {
+      type: 'practice',
+      round,
+      team,
+      bestMs,
+      hitTarget,
+      xpGain,
+      oldLevel,
+      newLevel,
+      endedEarly,
+      newOffers,
+    };
+    openCareerResultModal();
+  }
+
+  function handleCareerRaceFinished(payload) {
+    const sess = state.activeCareerSession;
+    if (!sess || sess.completed || sess.stage !== 'race') return;
+    sess.completed = true;
+    state.activeCareerSession = null;
+
+    const career = ensureCareer();
+    const round = WORLD_TOUR_CALENDAR[sess.roundIndex] || WORLD_TOUR_CALENDAR[0];
+    const team = getCareerTeam(career.teamId);
+    const position = Math.max(1, Number(payload?.position) || 1);
+    const totalRacers = Math.max(position, Number(payload?.totalRacers) || (round.aiCount + 1));
+    const bestMs = Number(payload?.bestLapMs) > 0 ? Math.round(Number(payload.bestLapMs)) : null;
+    const hitObjective = position <= round.targetPos;
+    const pts = position <= F1_POINTS_TABLE.length ? F1_POINTS_TABLE[position - 1] : 0;
+    const oldLevel = getCareerLevel(career.xp);
+    const xpGain = 25 + Math.max(0, (totalRacers - position + 1) * 6) + (hitObjective ? 35 : 0) + (position === 1 ? 35 : position <= 3 ? 20 : 0);
+
+    career.xp += xpGain;
+    career.points += pts;
+    career.racesCompleted += 1;
+    if (position === 1) career.wins += 1;
+    if (position <= 3) career.podiums += 1;
+    career.results = Array.isArray(career.results) ? career.results : [];
+    career.results.push({
+      round: round.round,
+      country: round.country,
+      eventName: round.eventName,
+      position,
+      totalRacers,
+      points: pts,
+      xp: xpGain,
+      bestLapMs: bestMs,
+      teamName: team.name,
+      hitObjective,
+    });
+
+    const isFinalRound = sess.roundIndex >= WORLD_TOUR_CALENDAR.length - 1;
+    if (isFinalRound && position === 1) {
+      career.champion = true;
+    }
+
+    // Advance automatically to next global stop (if not yet finished championship)
+    if (!isFinalRound) {
+      career.roundIndex = sess.roundIndex + 1;
+      career.stage = 'practice';
+      career.practiceDone = false;
+      career.practiceBestMs = null;
+    } else if (position !== 1) {
+      // Allow retrying final Grand Prix for the World Championship title
+      career.roundIndex = sess.roundIndex;
+      career.stage = 'race';
+      career.practiceDone = true;
+    }
+
+    saveCareer();
+    const newLevel = getCareerLevel(career.xp);
+    const newOffers = getAvailableContractOffers(career);
+
+    state.lastCareerReport = {
+      type: 'race',
+      round,
+      team,
+      position,
+      totalRacers,
+      pts,
+      xpGain,
+      bestMs,
+      hitObjective,
+      oldLevel,
+      newLevel,
+      isFinalRound,
+      becameChampion: isFinalRound && position === 1,
+      newOffers,
+    };
+
+    // Delay briefly so player sees checkered flag / finish celebration first
+    setTimeout(() => {
+      if (state.openModal !== 'online') openCareerResultModal();
+    }, 900);
+  }
+
+  function openCareerResultModal() {
+    const rep = state.lastCareerReport;
+    if (!rep) {
+      openCareerModal();
+      return;
+    }
+    state.openModal = 'careerResult';
+    const bd = getModalBackdrop();
+    bd.classList.add('open');
+
+    const career = ensureCareer();
+    const nextRound = WORLD_TOUR_CALENDAR[Math.min(WORLD_TOUR_CALENDAR.length - 1, career.roundIndex)];
+    const levelUp = rep.newLevel > rep.oldLevel;
+
+    const offersHtml = rep.newOffers && rep.newOffers.length
+      ? `
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px">
+          <div style="font-size:12px;font-weight:700;color:#facc15">Nueva oferta de contrato disponible</div>
+          ${rep.newOffers.slice(0, 1).map((t) => `
+            <div class="apex-career-offer">
+              <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1">
+                <div class="apex-career-swatch" style="background:${escapeHtml(t.colors.primary)}"></div>
+                <div>
+                  <div style="font-size:13.5px;font-weight:700;color:#f8fafc">${escapeHtml(t.name)}</div>
+                  <div style="font-size:11.5px;color:#94a3b8">${escapeHtml(t.category)} · Auto #${escapeHtml(t.colors.number)} · Rendimiento ${t.rating}</div>
+                </div>
+              </div>
+              <button type="button" class="apex-btn apex-btn-amber" data-sign-team="${escapeHtml(t.id)}" style="padding:8px 12px;font-size:12px">Firmar contrato</button>
+            </div>
+          `).join('')}
+        </div>
+      `
+      : '';
+
+    const headline = rep.type === 'practice'
+      ? (rep.endedEarly ? 'Entrenamiento registrado' : 'Entrenamiento completado')
+      : rep.becameChampion
+        ? '¡Campeón de la Gira Mundial!'
+        : `Posición P${rep.position} de ${rep.totalRacers}`;
+
+    const sub = `${rep.round.country} · ${rep.round.eventName} · ${rep.team.name}`;
+
+    const statsHtml = rep.type === 'practice'
+      ? `
+        <div class="apex-stats-row" style="margin-top:0">
+          <div class="apex-stat-box"><div class="apex-stat-lbl">Mejor vuelta</div><div class="apex-stat-val" style="color:${rep.hitTarget ? '#4ade80' : '#f8fafc'}">${fmtTime(rep.bestMs)}</div></div>
+          <div class="apex-stat-box"><div class="apex-stat-lbl">Meta equipo</div><div class="apex-stat-val">${fmtTime(rep.round.targetLapMs)}</div></div>
+          <div class="apex-stat-box"><div class="apex-stat-lbl">Experiencia</div><div class="apex-stat-val" style="color:#38bdf8">+${rep.xpGain} XP</div></div>
+        </div>
+      `
+      : `
+        <div class="apex-stats-row" style="margin-top:0">
+          <div class="apex-stat-box"><div class="apex-stat-lbl">Puntos GP</div><div class="apex-stat-val" style="color:#facc15">+${rep.pts}</div></div>
+          <div class="apex-stat-box"><div class="apex-stat-lbl">Experiencia</div><div class="apex-stat-val" style="color:#38bdf8">+${rep.xpGain} XP</div></div>
+          <div class="apex-stat-box"><div class="apex-stat-lbl">Objetivo</div><div class="apex-stat-val" style="color:${rep.hitObjective ? '#4ade80' : '#f87171'}">${rep.hitObjective ? 'Cumplido' : `Meta P${rep.round.targetPos}`}</div></div>
+        </div>
+      `;
+
+    const primaryLabel = rep.becameChampion
+      ? 'Ver mi trayectoria'
+      : rep.type === 'practice'
+        ? 'Ir a clasificación y carrera'
+        : `Siguiente parada · ${nextRound.country}`;
+
+    bd.innerHTML = `
+      <div class="apex-modal apex-font-sans" style="max-width:560px">
+        <div class="apex-modal-hdr">
+          <div>
+            <div class="apex-font-display" style="font-size:21px;font-weight:700;color:${rep.becameChampion ? '#facc15' : '#38bdf8'}">${escapeHtml(headline)}</div>
+            <div style="font-size:12px;color:#94a3b8">${escapeHtml(sub)}</div>
+          </div>
+          <button type="button" class="apex-tool-btn" id="apex-m-close">Cerrar</button>
+        </div>
+        <div class="apex-career-shell">
+          ${statsHtml}
+          ${levelUp ? `<div style="font-size:12.5px;color:#4ade80;font-weight:700;padding:8px 10px;background:rgba(20,83,45,0.28);border:1px solid rgba(74,222,128,0.35);border-radius:9px">Subiste de nivel: Nivel ${rep.oldLevel} → Nivel ${rep.newLevel}</div>` : ''}
+          ${rep.becameChampion ? `<div style="font-size:12px;color:#e2e8f0;padding:10px 12px;background:#131c2b;border:1px solid rgba(250,204,21,0.35);border-radius:9px">Completaste la Gira Mundial de Karting. La temporada de <strong>Fórmula 1</strong> llegará en una futura actualización; tu licencia y progreso quedarán guardados.</div>` : ''}
+          ${offersHtml}
+          <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;padding-top:4px">
+            <button type="button" class="apex-tool-btn" id="apex-cr-hub">Ver gira mundial</button>
+            <button type="button" class="apex-btn apex-btn-story" id="apex-cr-next" style="padding:9px 14px;font-size:12.5px">${escapeHtml(primaryLabel)}</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    bd.querySelector('#apex-m-close').onclick = () => closeModal();
+    bd.querySelector('#apex-cr-hub').onclick = () => openCareerModal();
+    bd.querySelector('#apex-cr-next').onclick = () => {
+      if (rep.becameChampion) openCareerModal();
+      else startAssignedCareerSession();
+    };
+    bd.querySelectorAll('[data-sign-team]').forEach((btn) => {
+      btn.onclick = () => signCareerContract(btn.getAttribute('data-sign-team'));
+    });
+  }
+
+  function openCareerModal() {
+    state.openModal = 'career';
+    const career = ensureCareer();
+    const lvl = getCareerLevel(career.xp);
+    const xpInLevel = career.xp % 150;
+    const xpPct = Math.round((xpInLevel / 150) * 100);
+    const team = getCareerTeam(career.teamId);
+    const roundIdx = Math.max(0, Math.min(WORLD_TOUR_CALENDAR.length - 1, career.roundIndex));
+    const round = WORLD_TOUR_CALENDAR[roundIdx];
+    const offers = getAvailableContractOffers(career);
+    const nextTeam = CAREER_TEAMS.find((t) => !t.comingSoon && t.tier > team.tier) || null;
+    const svgPath = CAREER_TRACK_SVGS[round.circuitId] || CAREER_TRACK_SVGS.valencia;
+    const isPractice = career.stage !== 'race';
+    const stageLabel = isPractice ? 'Entrenamiento libre' : 'Clasificación y carrera oficial';
+    const ctaText = career.champion
+      ? 'Volver a correr la final en Spa'
+      : isPractice
+        ? 'Iniciar entrenamiento'
+        : 'Ir a clasificación y carrera';
+
+    const bd = getModalBackdrop();
+    bd.classList.add('open');
+
+    const offersHtml = offers.length
+      ? offers.map((t) => `
+          <div class="apex-career-offer">
+            <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1">
+              <div class="apex-career-swatch" style="background:${escapeHtml(t.colors.primary)}"></div>
+              <div style="min-width:0">
+                <div style="font-size:13.5px;font-weight:700;color:#f8fafc">${escapeHtml(t.name)}</div>
+                <div style="font-size:11.5px;color:#cbd5e1">${escapeHtml(t.category)} · Dorsal #${escapeHtml(t.colors.number)} · Auto ${t.rating}/100</div>
+                <div style="font-size:11px;color:#94a3b8;margin-top:2px">${escapeHtml(t.pitch)}</div>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;flex-shrink:0">
+              <button type="button" class="apex-tool-btn" data-decline-team="${escapeHtml(t.id)}">Rechazar</button>
+              <button type="button" class="apex-btn apex-btn-amber" data-sign-team="${escapeHtml(t.id)}" style="padding:8px 12px;font-size:12px">Firmar</button>
+            </div>
+          </div>
+        `).join('')
+      : (nextTeam
+          ? `<div style="font-size:11.5px;color:#94a3b8">Próximo contrato en la mira: <strong style="color:#e2e8f0">${escapeHtml(nextTeam.name)}</strong> (${escapeHtml(nextTeam.category)}) · Requiere Nivel ${nextTeam.reqLevel} y ${nextTeam.reqPoints} pts.</div>`
+          : `<div style="font-size:11.5px;color:#facc15">Ya corres en la categoría más alta disponible. La temporada de Fórmula 1 llegará en una futura actualización.</div>`);
+
+    const calendarHtml = WORLD_TOUR_CALENDAR.map((r, i) => {
+      const done = i < career.roundIndex || (career.champion && i === WORLD_TOUR_CALENDAR.length - 1);
+      const current = !career.champion && i === career.roundIndex;
+      const cls = done ? 'apex-career-stop done' : current ? 'apex-career-stop current' : 'apex-career-stop';
+      return `
+        <div class="${cls}">
+          <div class="stop-num">${done ? '✓ ' : ''}${String(r.round).padStart(2, '0')} · ${escapeHtml(r.country)}</div>
+          <div style="font-weight:${current ? 700 : 500};margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(r.eventName)}</div>
+        </div>
+      `;
+    }).join('');
+
+    const recentHtml = (career.results || []).length
+      ? `<div style="display:flex;flex-direction:column;gap:5px">${career.results.slice(-3).reverse().map((res) => `
+          <div style="display:flex;justify-content:space-between;gap:10px;font-size:11.5px;color:#cbd5e1;padding:6px 10px;background:#0d121b;border-radius:8px;border:1px solid rgba(255,255,255,0.06)">
+            <span>${escapeHtml(res.country)} · ${escapeHtml(res.eventName)}</span>
+            <span class="apex-font-mono" style="color:${res.position === 1 ? '#facc15' : '#94a3b8'}">P${res.position}/${res.totalRacers} · +${res.points} pts</span>
+          </div>
+        `).join('')}</div>`
+      : '';
+
+    const resetHtml = state.careerResetConfirm
+      ? `
+        <div style="display:flex;align-items:center;gap:6px">
+          <span style="font-size:11px;color:#fca5a5">¿Reiniciar desde Nivel 0?</span>
+          <button type="button" class="apex-tool-btn" id="apex-c-reset-yes" style="color:#fca5a5;border-color:rgba(248,113,113,0.45)">Sí, reiniciar</button>
+          <button type="button" class="apex-tool-btn" id="apex-c-reset-no">Cancelar</button>
+        </div>
+      `
+      : `<button type="button" class="apex-tool-btn" id="apex-c-reset" style="font-size:11px">Reiniciar gira</button>`;
+
+    bd.innerHTML = `
+      <div class="apex-modal apex-font-sans" style="max-width:720px">
+        <div class="apex-modal-hdr">
+          <div>
+            <div class="apex-font-display" style="font-size:22px;font-weight:700;color:#f8fafc">Gira Mundial · Camino a la Fórmula 1</div>
+            <div class="apex-career-meta" style="margin-top:2px">
+              <span>${escapeHtml(round.seasonName)}</span>
+              <span>·</span>
+              <span>Parada ${round.round} de ${WORLD_TOUR_CALENDAR.length}</span>
+              <span>·</span>
+              <span>${career.points} pts · ${career.wins} victorias · ${career.podiums} podios</span>
+            </div>
+          </div>
+          <button type="button" class="apex-tool-btn" id="apex-m-close">Cerrar</button>
+        </div>
+
+        <div class="apex-career-shell">
+          <div class="apex-career-top">
+            <div class="apex-career-team">
+              <div class="apex-career-swatch" style="background:${escapeHtml(team.colors.primary)}"></div>
+              <div style="min-width:0">
+                <div style="font-size:15px;font-weight:700;color:#f8fafc">${escapeHtml(team.name)}</div>
+                <div style="font-size:11.5px;color:#94a3b8">${escapeHtml(team.category)} · Dorsal #${escapeHtml(team.colors.number)} · Rendimiento ${team.rating}/100</div>
+              </div>
+            </div>
+            <div class="apex-career-xp">
+              <div style="font-size:12px;color:#e2e8f0;font-weight:700">Nivel ${lvl} <span style="color:#64748b;font-weight:500">· ${xpInLevel}/150 XP</span></div>
+              <div class="apex-career-bar"><div style="width:${Math.max(4, xpPct)}%"></div></div>
+            </div>
+          </div>
+
+          ${offersHtml}
+
+          <div class="apex-career-assign">
+            <div style="min-width:0">
+              <div style="font-size:11px;color:#38bdf8;font-weight:700">Próxima sesión asignada por tu equipo</div>
+              <div class="apex-font-display" style="font-size:21px;font-weight:700;color:#f8fafc;margin-top:2px">${escapeHtml(round.country)} · ${escapeHtml(round.eventName)}</div>
+              <div class="apex-career-meta" style="margin-top:4px">
+                <strong>${escapeHtml(stageLabel)}</strong>
+                <span>·</span>
+                <span>${getLightingLabel(round.lighting)}</span>
+                <span>·</span>
+                <span>${isPractice ? `2 vueltas · Meta ${fmtTime(round.targetLapMs)}` : `${round.laps} vueltas · ${round.aiCount} rivales · Meta Top ${round.targetPos}`}</span>
+              </div>
+              <div class="apex-career-steps">
+                <div class="apex-career-step ${career.practiceDone ? 'done' : 'active'}"><span>1. Práctica</span><span>${career.practiceDone ? '✓' : 'Ahora'}</span></div>
+                <div class="apex-career-step ${!isPractice ? 'active' : ''}"><span>2. Clasificación</span><span>${!isPractice ? 'Ahora' : 'Luego'}</span></div>
+                <div class="apex-career-step ${!isPractice ? 'active' : ''}"><span>3. Carrera</span><span>${!isPractice ? 'Ahora' : 'Luego'}</span></div>
+              </div>
+              <div style="margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                <button type="button" class="apex-btn apex-btn-story" id="apex-c-play" style="padding:10px 18px;font-size:13.5px">${escapeHtml(ctaText)}</button>
+                <span style="font-size:11px;color:#64748b">Calendario oficial asignado automáticamente</span>
+              </div>
+            </div>
+            <div class="apex-career-svg" aria-hidden="true">
+              <svg viewBox="0 0 88 64" width="100%" height="100%">
+                <path d="${svgPath}" fill="none" stroke="rgba(56,189,248,0.28)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+                <path d="${svgPath}" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+              </svg>
+            </div>
+          </div>
+
+          ${recentHtml ? `<div style="display:flex;flex-direction:column;gap:6px"><div style="font-size:11.5px;color:#94a3b8;font-weight:700">Últimos resultados</div>${recentHtml}</div>` : ''}
+
+          <div style="display:flex;flex-direction:column;gap:7px">
+            <div style="font-size:11.5px;color:#94a3b8;font-weight:700">Calendario de la Gira Mundial</div>
+            <div class="apex-career-route">${calendarHtml}</div>
+          </div>
+
+          <div style="padding:10px 12px;border-radius:10px;background:#0d121b;border:1px dashed rgba(148,163,184,0.28);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <div>
+              <div style="font-size:12.5px;font-weight:700;color:#cbd5e1">Temporada 3 · Fórmula 1 — Próximamente</div>
+              <div style="font-size:11px;color:#64748b;margin-top:2px">El salto a Fórmula 1 (Veloce Scuderia F1, Apex Carbon Works F1 y Grandes Premios F1) se habilitará en una futura actualización.</div>
+            </div>
+            <span style="font-size:11px;font-weight:700;color:#94a3b8;white-space:nowrap">Actualización futura</span>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:4px;border-top:1px solid rgba(255,255,255,0.07)">
+            ${resetHtml}
+            <span style="font-size:11px;color:#64748b">Tu progreso se guarda automáticamente en este dispositivo.</span>
+          </div>
+        </div>
+      </div>
+    `;
+
+    bd.querySelector('#apex-m-close').onclick = closeModal;
+    bd.querySelector('#apex-c-play').onclick = startAssignedCareerSession;
+    bd.querySelectorAll('[data-sign-team]').forEach((btn) => {
+      btn.onclick = () => signCareerContract(btn.getAttribute('data-sign-team'));
+    });
+    bd.querySelectorAll('[data-decline-team]').forEach((btn) => {
+      btn.onclick = () => declineCareerOffer(btn.getAttribute('data-decline-team'));
+    });
+    const resetBtn = bd.querySelector('#apex-c-reset');
+    if (resetBtn) resetBtn.onclick = () => { state.careerResetConfirm = true; openCareerModal(); };
+    const resetYes = bd.querySelector('#apex-c-reset-yes');
+    if (resetYes) resetYes.onclick = resetCareer;
+    const resetNo = bd.querySelector('#apex-c-reset-no');
+    if (resetNo) resetNo.onclick = () => { state.careerResetConfirm = false; openCareerModal(); };
+  }
+
+  // Intercept built-in React "Historia" tab so free track selection cannot bypass World Tour Career
+  function installStoryTabInterceptor() {
+    document.addEventListener('click', (ev) => {
+      const btn = ev.target?.closest?.('button');
+      if (!btn) return;
+      if (btn.closest('#apex-modal-backdrop') || btn.closest('#pantalla-usuario') || btn.closest('#apex-topbar')) return;
+      const label = (btn.textContent || '').trim();
+      if (/^Historia$/i.test(label)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openCareerModal();
+      }
+    }, true);
+
+    const replaceLegacyStoryPanel = () => {
+      const nodes = document.querySelectorAll('div');
+      for (const el of nodes) {
+        if (el.closest('#apex-modal-backdrop') || el.closest('#pantalla-usuario')) continue;
+        if (el.children.length === 0 && el.textContent?.trim() === 'Modo Historia · Camino a la Fórmula 1') {
+          const panel = el.closest('.space-y-3') || el.parentElement?.parentElement?.parentElement;
+          if (panel && !panel.dataset.apexWorldTourReplaced) {
+            panel.dataset.apexWorldTourReplaced = '1';
+            panel.style.display = 'none';
+            if (panel.parentElement && !panel.parentElement.querySelector('#apex-legacy-story-proxy')) {
+              const proxy = document.createElement('div');
+              proxy.id = 'apex-legacy-story-proxy';
+              proxy.style.cssText = 'padding:18px;border-radius:12px;background:#111722;border:1px solid rgba(56,189,248,0.35);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap';
+              proxy.innerHTML = `
+                <div>
+                  <div style="font-weight:700;color:#f8fafc;font-size:15px">Gira Mundial · Camino a la Fórmula 1</div>
+                  <div style="font-size:12px;color:#94a3b8;margin-top:3px">En el Modo Historia tu escudería asigna cada entrenamiento, clasificación y carrera.</div>
+                </div>
+                <button type="button" id="apex-legacy-story-launch" class="apex-btn apex-btn-story" style="padding:9px 16px;font-size:12.5px">Abrir Gira Mundial</button>
+              `;
+              proxy.querySelector('#apex-legacy-story-launch')?.addEventListener('click', openCareerModal);
+              panel.parentElement.insertBefore(proxy, panel);
+            }
+          }
+        }
+      }
+    };
+
+    try {
+      const obs = new MutationObserver(replaceLegacyStoryPanel);
+      obs.observe(document.body, { childList: true, subtree: true });
+    } catch {}
   }
 
   // Cloud Race History Modal (permanent Firestore records for Google account)
@@ -2482,11 +3482,79 @@
     draw();
   }
 
-  // Real-Time Online Multiplayer (WebSocket /ws/online — works on ALL circuits, practice + race!)
+  // Real-Time Online Multiplayer (Reuses built-in /ws room system with 6-character codes)
+  function getSafePilotName() {
+    const rawPilot = typeof state.pilotName === 'string' ? state.pilotName.trim() : '';
+    const rawDisplay = state.googleUser && typeof state.googleUser.displayName === 'string'
+      ? state.googleUser.displayName.trim()
+      : '';
+    const rawEmail = state.googleUser && typeof state.googleUser.email === 'string'
+      ? state.googleUser.email.trim()
+      : '';
+    const emailPrefix = rawEmail ? rawEmail.split('@')[0] : '';
+    const cleaned = (rawPilot && rawPilot !== 'Piloto' ? rawPilot : (rawDisplay || emailPrefix || rawPilot || 'Piloto'))
+      .replace(/[\r\n\t]/g, ' ')
+      .trim()
+      .slice(0, 18);
+    return cleaned || 'Piloto';
+  }
+
+  function getSafeLivery() {
+    try {
+      const eng = getEngine();
+      const style = eng?.customStyle;
+      if (style && typeof style === 'object') {
+        return {
+          id: typeof style.id === 'string' ? style.id : 'custom',
+          primary: typeof style.primary === 'string' && /^#[0-9a-fA-F]{6}$/.test(style.primary) ? style.primary : '#c81d25',
+          secondary: typeof style.secondary === 'string' && /^#[0-9a-fA-F]{6}$/.test(style.secondary) ? style.secondary : '#14171f',
+          accent: typeof style.accent === 'string' && /^#[0-9a-fA-F]{6}$/.test(style.accent) ? style.accent : '#f5b700',
+          number: String(style.number ?? '07').replace(/\D/g, '').slice(0, 2).padStart(2, '0') || '07',
+        };
+      }
+    } catch {}
+    return { id: 'scuderia', primary: '#c81d25', secondary: '#14171f', accent: '#f5b700', number: '07' };
+  }
+
+  function getTrackLabel(id) {
+    const tracks = getAllTracks();
+    const found = tracks.find((t) => t.id === id);
+    return found ? (found.shortName || found.name) : String(id || 'valencia');
+  }
+
+  function getModeLabel(mode) {
+    if (mode === 'practice') return 'Entrenamiento libre';
+    if (mode === 'openWorld') return 'Mundo abierto (Chile)';
+    return 'Carrera Online';
+  }
+
+  function isLocalRoomHost(room) {
+    if (!room || !state.wsId || !Array.isArray(room.players)) return false;
+    return room.players.some((p) => p && p.id === state.wsId && p.isHost);
+  }
+
+  function clearOnlinePending() {
+    if (state.onlinePendingTimer) {
+      clearTimeout(state.onlinePendingTimer);
+      state.onlinePendingTimer = null;
+    }
+    state.onlineBusy = false;
+  }
+
+  function setOnlineError(msg, toast = true) {
+    const clean = String(msg || 'Ocurrió un error inesperado en el Modo Online.').trim();
+    clearOnlinePending();
+    state.onlineError = clean;
+    if (toast) showToast(clean);
+    if (state.openModal === 'online') {
+      renderOnlineModal(getModalBackdrop());
+    }
+  }
+
   function ensureWs() {
     if (state.ws && (state.ws.readyState === 0 || state.ws.readyState === 1)) return state.ws;
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${location.host}/ws/online`);
+    const ws = new WebSocket(`${proto}//${location.host}/ws`);
     state.onlineStatus = 'connecting';
     state.ws = ws;
 
@@ -2496,59 +3564,145 @@
     };
     ws.onmessage = (evt) => {
       let msg;
-      try { msg = JSON.parse(evt.data); } catch { return; }
-      if (msg.type === 'welcome') {
-        state.wsId = msg.id;
-        if (Array.isArray(msg.tracks)) applyCustomTracks(msg.tracks);
-      } else if (msg.type === 'tracks_updated') {
-        applyCustomTracks(msg.tracks || []);
-      } else if (msg.type === 'joined') {
-        state.wsId = msg.selfId;
-        state.onlineRoom = msg.room;
-        refreshTopBar();
-        if (state.openModal === 'online') renderOnlineModal(getModalBackdrop());
-        if (msg.room.mode === 'practice' || msg.room.mode === 'openWorld') {
-          closeModal();
+      try {
+        msg = JSON.parse(String(evt.data));
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== 'object') return;
+      try {
+        if (msg.type === 'connected') {
+          state.wsId = String(msg.playerId || '');
+          state.onlineStatus = 'connected';
+          if (state.openModal === 'online') renderOnlineModal(getModalBackdrop());
+        } else if (msg.type === 'tracks_updated') {
+          applyCustomTracks(msg.tracks || []);
+          if (state.openModal === 'online') renderOnlineModal(getModalBackdrop());
+        } else if (msg.type === 'room:state' && msg.room) {
+          clearOnlinePending();
+          state.onlineError = '';
+          state.onlineRoom = msg.room;
+          if (msg.room.code) state.onlineRoomCode = String(msg.room.code).toUpperCase();
+          if (msg.room.circuitId) state.onlineCircuit = msg.room.circuitId;
+          if (msg.room.worldMode) state.onlineMode = msg.room.worldMode;
+          if (msg.room.laps) state.onlineLaps = Number(msg.room.laps) || 3;
+          const eng = getEngine();
+          if (eng && eng.isOnlineRace) {
+            eng.syncOnlinePlayers(msg.room.players || []);
+          }
+          syncVoicePeers(msg.room.players || []);
+          refreshTopBar();
+          if (state.openModal === 'online') renderOnlineModal(getModalBackdrop());
+        } else if (msg.type === 'room:start' && msg.room) {
+          clearOnlinePending();
+          state.onlineError = '';
+          state.onlineRoom = msg.room;
+          if (state.openModal === 'online') closeModal();
           startOnlineSessionFromRoom(msg.room);
+        } else if (msg.type === 'room:left') {
+          clearOnlinePending();
+          state.onlineRoom = null;
+          state.onlineRoomCode = '';
+          disableVoiceChat(true);
+          refreshTopBar();
+          if (state.openModal === 'online') renderOnlineModal(getModalBackdrop());
+          fetchOnlineRoomsList();
+        } else if (msg.type === 'room:error') {
+          setOnlineError(msg.message || 'No se pudo completar la operación en la sala.', true);
+        } else if (msg.type === 'race:frame') {
+          const eng = getEngine();
+          if (eng && eng.isOnlineRace && msg.frame) {
+            eng.applyRemoteKartFrame(msg.frame);
+          }
+        } else if (msg.type === 'voice:signal') {
+          handleVoiceSignal(msg.fromId, msg.signal);
         }
-      } else if (msg.type === 'room_state') {
-        state.onlineRoom = msg.room;
-        const eng = getEngine();
-        if (eng && eng.isOnlineRace) {
-          eng.syncOnlinePlayers(msg.room.players || []);
-        }
-        syncVoicePeers(msg.room?.players || []);
-        refreshTopBar();
-        if (state.openModal === 'online') renderOnlineModal(getModalBackdrop());
-      } else if (msg.type === 'voice_signal') {
-        handleVoiceSignal(msg.fromId, msg.signal);
-      } else if (msg.type === 'session_start') {
-        state.onlineRoom = msg.room;
-        closeModal();
-        startOnlineSessionFromRoom(msg.room);
-      } else if (msg.type === 'remote_state') {
-        const eng = getEngine();
-        if (eng && eng.isOnlineRace && msg.state) {
-          eng.applyRemoteKartFrame(msg.state);
-        }
+      } catch (err) {
+        console.error('Error procesando mensaje /ws:', err);
+        setOnlineError(err?.message || 'Error procesando la respuesta del servidor online.', true);
       }
     };
     ws.onerror = () => {
       state.onlineStatus = 'error';
-      if (state.openModal === 'online') {
-        showToast('No se pudo conectar al servidor online. Reintenta.');
+      if (state.onlineBusy || state.openModal === 'online') {
+        setOnlineError('No se pudo conectar al servidor online. Verifica tu conexión e inténtalo de nuevo.', true);
       }
     };
     ws.onclose = () => {
+      const wasBusy = state.onlineBusy;
       state.onlineStatus = 'offline';
       state.ws = null;
       disableVoiceChat(true);
-      if (state.openModal === 'online') renderOnlineModal(getModalBackdrop());
+      if (wasBusy) {
+        setOnlineError('Se perdió la conexión con el servidor online. Intenta de nuevo.', true);
+      } else if (state.openModal === 'online') {
+        renderOnlineModal(getModalBackdrop());
+      }
     };
     return ws;
   }
 
-  // WebRTC Peer-to-Peer Voice Chat for Online Mode (/ws/online)
+  function sendLegacyWs(payload, opts = {}) {
+    const { expectReply = false, timeoutMsg = 'El servidor no respondió a tiempo. Inténtalo de nuevo.' } = opts;
+    try {
+      const ws = ensureWs();
+      const doSend = () => {
+        try {
+          if (ws.readyState !== 1) {
+            setOnlineError('La conexión online no está lista. Reintenta.');
+            return;
+          }
+          ws.send(JSON.stringify(payload));
+        } catch (err) {
+          setOnlineError(err?.message || 'No se pudo enviar la solicitud al servidor online.');
+        }
+      };
+
+      if (expectReply) {
+        clearOnlinePending();
+        state.onlineError = '';
+        state.onlineBusy = true;
+        if (state.openModal === 'online') renderOnlineModal(getModalBackdrop());
+        state.onlinePendingTimer = setTimeout(() => {
+          if (state.onlineBusy) {
+            setOnlineError(timeoutMsg, true);
+          }
+        }, 7000);
+      }
+
+      if (ws.readyState === 1) {
+        doSend();
+      } else {
+        const onOpen = () => {
+          ws.removeEventListener('error', onErr);
+          doSend();
+        };
+        const onErr = () => {
+          ws.removeEventListener('open', onOpen);
+          setOnlineError('No se pudo abrir la conexión con el servidor online.');
+        };
+        ws.addEventListener('open', onOpen, { once: true });
+        ws.addEventListener('error', onErr, { once: true });
+      }
+    } catch (err) {
+      setOnlineError(err?.message || 'Error al conectar con el servidor online.');
+    }
+  }
+
+  async function fetchOnlineRoomsList() {
+    try {
+      const res = await fetch('/api/online/rooms', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        state.onlineRoomsList = Array.isArray(data.rooms) ? data.rooms : [];
+        if (state.openModal === 'online' && !state.onlineRoom) {
+          renderOnlineModal(getModalBackdrop());
+        }
+      }
+    } catch {}
+  }
+
+  // WebRTC Peer-to-Peer Voice Chat for Online Mode (/ws)
   const RTC_CONFIG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
 
   function removeVoicePeer(peerId) {
@@ -2584,7 +3738,7 @@
       if (ev.candidate && state.ws?.readyState === 1) {
         try {
           state.ws.send(JSON.stringify({
-            type: 'voice_signal',
+            type: 'voice:signal',
             targetId: peerId,
             signal: { type: 'ice', candidate: ev.candidate },
           }));
@@ -2628,7 +3782,7 @@
           .then(() => {
             if (pc.localDescription && state.ws?.readyState === 1) {
               state.ws.send(JSON.stringify({
-                type: 'voice_signal',
+                type: 'voice:signal',
                 targetId: peerId,
                 signal: { type: 'sdp', description: pc.localDescription },
               }));
@@ -2651,7 +3805,7 @@
           await pc.setLocalDescription(answer);
           if (pc.localDescription && state.ws?.readyState === 1) {
             state.ws.send(JSON.stringify({
-              type: 'voice_signal',
+              type: 'voice:signal',
               targetId: fromId,
               signal: { type: 'sdp', description: pc.localDescription },
             }));
@@ -2681,7 +3835,7 @@
       state.voiceActive = true;
       state.voiceMuted = false;
       if (state.ws?.readyState === 1) {
-        state.ws.send(JSON.stringify({ type: 'voice_status', enabled: true }));
+        state.ws.send(JSON.stringify({ type: 'room:updatePlayer', voiceEnabled: true }));
       }
       if (state.onlineRoom?.players) syncVoicePeers(state.onlineRoom.players);
       updateOnlineMicButton();
@@ -2713,8 +3867,8 @@
     state.voiceActive = false;
     state.voiceMuted = false;
     clearAllVoicePeers();
-    if (state.ws?.readyState === 1) {
-      try { state.ws.send(JSON.stringify({ type: 'voice_status', enabled: false })); } catch {}
+    if (state.ws?.readyState === 1 && state.onlineRoom) {
+      try { state.ws.send(JSON.stringify({ type: 'room:updatePlayer', voiceEnabled: false })); } catch {}
     }
     updateOnlineMicButton();
     if (!silent && state.openModal === 'online') renderOnlineModal(getModalBackdrop());
@@ -2761,7 +3915,7 @@
     pendingOnlineRoom = null;
     const eng = getEngine();
     if (!eng) {
-      showToast('El motor 3D aún está iniciando. Espera un segundo.');
+      setOnlineError('El motor 3D aún está cargando. Espera un segundo y reintenta.', true);
       return;
     }
     hideHomeScreen();
@@ -2774,17 +3928,20 @@
       base.laps = Number.isFinite(Number(room.laps)) ? Math.max(1, Math.min(10, Math.round(Number(room.laps)))) : 3;
       base.aiCount = 0;
       base.useQualifying = false;
-      base.lighting = base.lighting || 'day';
+      base.lighting = room.lighting || base.lighting || 'day';
       base.transmission = base.transmission || 'auto';
       const normalizedPlayers = (Array.isArray(room.players) ? room.players : []).map((p, idx) => ({
         ...p,
         id: String(p?.id || `p-${idx}`),
         name: String(p?.name || 'Piloto'),
+        livery: p?.livery || getSafeLivery(),
         slotIndex: Number.isFinite(Number(p?.slotIndex)) ? Math.max(0, Math.floor(Number(p.slotIndex))) : idx,
       }));
-      const modeArg = room.mode === 'openWorld' ? 'openWorld' : room.mode === 'practice' ? 'practice' : 'race';
-      eng.pilotName = state.pilotName || 'Piloto';
-      eng.startOnlineRace(base, state.wsId || normalizedPlayers[0]?.id || 'player', normalizedPlayers, 'san_felipe', modeArg);
+      const rawMode = room.worldMode || room.mode || 'race';
+      const modeArg = rawMode === 'openWorld' ? 'openWorld' : rawMode === 'practice' ? 'practice' : 'race';
+      const cityId = typeof room.cityId === 'string' && room.cityId ? room.cityId : 'san_felipe';
+      eng.pilotName = getSafePilotName();
+      eng.startOnlineRace(base, state.wsId || normalizedPlayers[0]?.id || 'player', normalizedPlayers, cityId, modeArg);
       try { eng.handleResize?.(); } catch {}
       refreshTopBar();
       const label = modeArg === 'openWorld'
@@ -2795,62 +3952,127 @@
       showToast(label);
     } catch (err) {
       console.error('Error iniciando modo online:', err);
-      showToast('No se pudo iniciar la sala online. Reintenta.');
+      state.openModal = 'online';
+      const bd = getModalBackdrop();
+      bd.classList.add('open');
+      setOnlineError(`No se pudo iniciar la carrera: ${err?.message || 'error del motor 3D'}.`, true);
     }
   }
 
   window.__APEX_ON_FRAME__ = (frame) => {
-    if (!state.ws || state.ws.readyState !== 1 || !state.onlineRoom) return;
+    if (!state.ws || state.ws.readyState !== 1 || !state.onlineRoom || !frame) return;
     try {
-      state.ws.send(JSON.stringify({ type: 'state', ...frame }));
+      state.ws.send(JSON.stringify({ type: 'race:frame', frame }));
     } catch {}
   };
 
   async function openOnlineModal() {
     state.openModal = 'online';
+    state.onlineError = '';
+    if (!state.onlineRoom) {
+      state.onlineBusy = false;
+    }
     const bd = getModalBackdrop();
     bd.classList.add('open');
-    ensureWs();
-    try {
-      const res = await fetch('/api/online/rooms');
-      if (res.ok) {
-        const data = await res.json();
-        state.onlineRoomsList = data.rooms || [];
-      }
-    } catch {}
     renderOnlineModal(bd);
+    try {
+      ensureWs();
+    } catch (err) {
+      setOnlineError(err?.message || 'No se pudo iniciar la conexión online.', false);
+    }
+    await fetchOnlineRoomsList();
   }
 
   function renderOnlineModal(bd) {
+    if (!bd) return;
     const tracks = getAllTracks();
+    const safePilot = getSafePilotName();
+    const room = state.onlineRoom;
+    const players = Array.isArray(room?.players) ? room.players : [];
+    const playerCount = players.length;
+    const amHost = isLocalRoomHost(room);
+    const roomMode = room ? (room.worldMode || room.mode || 'race') : state.onlineMode;
+    const roomCircuit = room ? (room.circuitId || state.onlineCircuit) : state.onlineCircuit;
+    const roomLaps = room ? (Number(room.laps) || 3) : (Number(state.onlineLaps) || 3);
+    const canStart = amHost && playerCount >= 2 && !state.onlineBusy;
+
     const trackOptions = tracks
-      .map((t) => `<option value="${escapeHtml(t.id)}" ${t.id === state.onlineCircuit ? 'selected' : ''}>${escapeHtml(t.shortName || t.name)}</option>`)
+      .map((t) => `<option value="${escapeHtml(t.id)}" ${t.id === roomCircuit ? 'selected' : ''}>${escapeHtml(t.shortName || t.name)}</option>`)
       .join('');
+
+    const errorBannerHtml = state.onlineError
+      ? `<div role="alert" style="background:rgba(220,38,38,0.18);border:1px solid rgba(248,113,113,0.65);color:#fecaca;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:12.5px;line-height:1.35;display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
+           <span><strong>Error:</strong> ${escapeHtml(state.onlineError)}</span>
+           <button type="button" id="apex-o-err-close" style="background:transparent;border:none;color:#fecaca;font-weight:700;cursor:pointer;font-size:14px;line-height:1;padding:0 2px" aria-label="Cerrar error">×</button>
+         </div>`
+      : '';
+
     const roomsHtml = state.onlineRoomsList.length
       ? state.onlineRoomsList.map((r) => `
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:#141b28;border:1px solid rgba(255,255,255,0.1);border-radius:10px;padding:8px 10px;margin-bottom:6px;font-size:12px">
-            <div>
-              <strong>${escapeHtml(r.code)}</strong> · ${escapeHtml(r.circuitId)} · ${r.mode === 'practice' ? 'Libre' : 'Carrera'} (${r.playerCount})
+            <div style="min-width:0">
+              <strong style="letter-spacing:0.08em;color:#4ade80">${escapeHtml(r.code)}</strong> · ${escapeHtml(getTrackLabel(r.circuitId))} · ${escapeHtml(getModeLabel(r.worldMode || r.mode))} · ${Number(r.laps) || 3}V (${Number(r.playerCount) || 1}/12)
             </div>
-            <button type="button" class="apex-btn apex-btn-green" style="padding:5px 10px;font-size:11px" data-join-code="${escapeHtml(r.code)}">UNIRSE</button>
+            <button type="button" class="apex-btn apex-btn-green" style="padding:5px 10px;font-size:11px;flex-shrink:0" data-join-code="${escapeHtml(r.code)}" ${state.onlineBusy ? 'disabled' : ''}>UNIRSE</button>
           </div>
         `).join('')
-      : `<div style="font-size:12px;color:#64748b">No hay salas activas. ¡Crea la primera ahora mismo!</div>`;
+      : `<div style="font-size:12px;color:#64748b">No hay salas activas. ¡Deja el campo vacío y pulsa CREAR / ENTRAR!</div>`;
 
-    const activeRoomHtml = state.onlineRoom
+    const settingsGridHtml = `
+      <div style="display:grid;grid-template-columns:1.1fr 1.1fr 0.7fr;gap:8px;margin-bottom:10px">
+        <div>
+          <label style="font-size:11px;color:#94a3b8;font-weight:700">PISTA</label>
+          <select id="apex-o-track" class="apex-input" style="margin-top:4px" ${room && !amHost ? 'disabled' : ''}>${trackOptions}</select>
+        </div>
+        <div>
+          <label style="font-size:11px;color:#94a3b8;font-weight:700">MODALIDAD</label>
+          <select id="apex-o-mode" class="apex-input" style="margin-top:4px" ${room && !amHost ? 'disabled' : ''}>
+            <option value="race" ${roomMode === 'race' ? 'selected' : ''}>Correr en pista (Carrera)</option>
+            <option value="practice" ${roomMode === 'practice' ? 'selected' : ''}>Entrenamiento libre</option>
+            <option value="openWorld" ${roomMode === 'openWorld' ? 'selected' : ''}>Mundo abierto (Chile)</option>
+          </select>
+        </div>
+        <div>
+          <label style="font-size:11px;color:#94a3b8;font-weight:700">VUELTAS</label>
+          <select id="apex-o-laps" class="apex-input" style="margin-top:4px" ${room && !amHost ? 'disabled' : ''}>
+            ${[2, 3, 5, 7].map((n) => `<option value="${n}" ${roomLaps === n ? 'selected' : ''}>${n}V</option>`).join('')}
+          </select>
+        </div>
+      </div>
+    `;
+
+    const activeRoomHtml = room
       ? `
-        <div style="background:rgba(22,163,74,0.12);border:1px solid rgba(74,222,128,0.45);border-radius:12px;padding:12px;margin-bottom:14px">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+        <div style="background:rgba(22,163,74,0.10);border:1px solid rgba(74,222,128,0.45);border-radius:14px;padding:14px;margin-bottom:12px">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:12px">
             <div>
-              <div style="font-weight:800;font-size:15px">SALA ${escapeHtml(state.onlineRoom.code)}</div>
-              <div style="font-size:12px;color:#cbd5e1">Pista: <strong>${escapeHtml(state.onlineRoom.circuitId)}</strong> · Modo: <strong>${state.onlineRoom.mode === 'practice' ? 'Entrenamiento Libre' : 'Carrera Online'}</strong></div>
+              <div style="font-size:10.5px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#86efac">Sala de espera · Código</div>
+              <div style="display:flex;align-items:center;gap:10px;margin-top:2px">
+                <div class="apex-font-mono" style="font-size:32px;font-weight:800;letter-spacing:0.18em;color:#ffffff;line-height:1;background:#0b101b;border:1px solid rgba(74,222,128,0.55);border-radius:10px;padding:8px 14px;user-select:all">${escapeHtml(room.code)}</div>
+                <button type="button" class="apex-tool-btn" id="apex-o-copy" style="color:#86efac;border-color:rgba(74,222,128,0.45)">Copiar</button>
+              </div>
+              <div style="font-size:12px;color:#cbd5e1;margin-top:8px">
+                Pista: <strong>${escapeHtml(getTrackLabel(roomCircuit))}</strong> · Modalidad: <strong>${escapeHtml(getModeLabel(roomMode))}</strong> · <strong>${roomLaps} ${roomLaps === 1 ? 'vuelta' : 'vueltas'}</strong>
+              </div>
             </div>
             <button type="button" class="apex-tool-btn" id="apex-o-leave">Salir</button>
           </div>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">
-            ${(state.onlineRoom.players || []).map((p) => `<span style="background:#0d121d;border:1px solid ${p.voiceEnabled ? 'rgba(74,222,128,0.5)' : 'rgba(255,255,255,0.14)'};border-radius:8px;padding:4px 8px;font-size:11px">${p.voiceEnabled ? '🎙️ ' : ''}${escapeHtml(p.name)}${p.isHost ? ' (Host)' : ''}</span>`).join('')}
+
+          <div style="margin-bottom:10px">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#94a3b8;margin-bottom:6px">
+              Corredores conectados (${playerCount}/12)
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px">
+              ${players.map((p) => {
+                const isSelf = p.id === state.wsId;
+                return `<span style="background:#0d121d;border:1px solid ${p.isHost ? 'rgba(250,204,21,0.55)' : p.voiceEnabled ? 'rgba(74,222,128,0.5)' : 'rgba(255,255,255,0.16)'};border-radius:8px;padding:5px 10px;font-size:12px;font-weight:600;color:#f8fafc">${p.voiceEnabled ? '🎙️ ' : ''}${escapeHtml(p.name || 'Piloto')}${p.isHost ? ' <span style="color:#facc15">(Creador)</span>' : ''}${isSelf ? ' <span style="color:#94a3b8">(Tú)</span>' : ''}</span>`;
+              }).join('')}
+            </div>
           </div>
-          <div class="apex-voice-bar">
+
+          ${settingsGridHtml}
+
+          <div class="apex-voice-bar" style="margin-bottom:10px">
             <div style="font-size:12px;color:#e2e8f0">
               <strong>Chat de voz</strong>
               <span style="display:block;font-size:10.5px;color:#94a3b8">${!state.voiceActive ? 'Desactivado' : state.voiceMuted ? 'Conectado (micrófono silenciado)' : 'Conectado (hablando en vivo)'}</span>
@@ -2862,155 +4084,275 @@
                    <button type="button" class="apex-tool-btn" id="apex-o-voice-off" style="color:#fca5a5;border-color:rgba(248,113,113,0.4)">Salir voz</button>`}
             </div>
           </div>
-          ${state.onlineRoom.mode === 'practice' || state.onlineRoom.hostId === state.wsId
-            ? `<button type="button" class="apex-btn apex-btn-primary" id="apex-o-start" style="width:100%;padding:10px;font-size:14px">
-                ${state.onlineRoom.mode === 'practice' ? 'ENTRAR A ENTRENAMIENTO LIBRE' : state.onlineRoom.mode === 'openWorld' ? 'ENTRAR A MUNDO ABIERTO' : `INICIAR CARRERA EN PISTA (${state.onlineRoom.laps || 3}V)`}
-              </button>`
-            : `<div style="text-align:center;font-size:12px;color:#cbd5e1;padding:8px;background:#0d121d;border-radius:8px;border:1px solid rgba(255,255,255,0.1)">Esperando a que el anfitrión inicie la carrera...</div>`}
+
+          ${amHost
+            ? `
+              <button type="button" class="apex-btn apex-btn-primary" id="apex-o-start" style="width:100%;padding:11px;font-size:14px;${canStart ? '' : 'opacity:0.5;cursor:not-allowed'}" ${canStart ? '' : 'disabled'}>
+                Iniciar carrera (${roomLaps}V)
+              </button>
+              ${playerCount < 2
+                ? `<div style="text-align:center;font-size:11.5px;color:#fbbf24;margin-top:6px">Se necesitan al menos 2 corredores para iniciar. Comparte el código <strong>${escapeHtml(room.code)}</strong>.</div>`
+                : `<div style="text-align:center;font-size:11.5px;color:#86efac;margin-top:6px">${playerCount} corredores listos. Pulsa "Iniciar carrera" cuando quieran partir.</div>`}
+            `
+            : `<div style="text-align:center;font-size:12px;color:#cbd5e1;padding:10px;background:#0d121d;border-radius:8px;border:1px solid rgba(255,255,255,0.12)">
+                ${playerCount < 2
+                  ? 'Esperando a que entre al menos otro corredor y el creador inicie la carrera...'
+                  : 'Esperando a que el creador inicie la carrera...'}
+               </div>`}
         </div>
       `
       : '';
 
+    const joinControlsHtml = !room
+      ? `
+        ${settingsGridHtml}
+        <div style="display:flex;gap:8px;margin-bottom:14px">
+          <input id="apex-o-code" class="apex-input" value="${escapeHtml(state.onlineRoomCode)}" maxlength="6" placeholder="Código de sala, vacío para crear" autocomplete="off" autocapitalize="characters" spellcheck="false" style="text-transform:uppercase;letter-spacing:0.1em;font-weight:700" />
+          <button type="button" class="apex-btn apex-btn-green" id="apex-o-join" style="white-space:nowrap;padding:10px 18px" ${state.onlineBusy ? 'disabled' : ''}>${state.onlineBusy ? 'CONECTANDO...' : 'CREAR / ENTRAR'}</button>
+        </div>
+
+        <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:10px">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#94a3b8">Salas activas</div>
+            <button type="button" class="apex-tool-btn" id="apex-o-refresh" style="padding:3px 8px;font-size:10.5px">Actualizar</button>
+          </div>
+          ${roomsHtml}
+        </div>
+      `
+      : '';
+
+    const statusText = state.onlineStatus === 'connected'
+      ? 'Conectado'
+      : state.onlineStatus === 'connecting'
+        ? 'Conectando...'
+        : state.onlineStatus === 'error'
+          ? 'Sin conexión'
+          : 'Desconectado';
+    const statusColor = state.onlineStatus === 'connected'
+      ? '#4ade80'
+      : state.onlineStatus === 'connecting'
+        ? '#facc15'
+        : '#f87171';
+
     bd.innerHTML = `
-      <div class="apex-modal apex-font-sans" style="max-width:560px">
+      <div class="apex-modal apex-font-sans" style="max-width:580px">
         <div class="apex-modal-hdr">
           <div>
             <div class="apex-font-display" style="font-size:21px;font-weight:700;color:#4ade80">MODO ONLINE</div>
-            <div style="font-size:11px;color:#94a3b8">Piloto: ${escapeHtml(state.pilotName)} · Carrera en pista, libre o mundo abierto</div>
+            <div style="font-size:11px;color:#94a3b8">Piloto: ${escapeHtml(safePilot)} · <span style="color:${statusColor}">● ${statusText}</span></div>
           </div>
           <button type="button" class="apex-tool-btn" id="apex-m-close">Cerrar</button>
         </div>
 
+        ${errorBannerHtml}
         ${activeRoomHtml}
-
-        <div style="display:grid;grid-template-columns:1.1fr 1.1fr 0.7fr;gap:8px;margin-bottom:10px">
-          <div>
-            <label style="font-size:11px;color:#94a3b8;font-weight:700">PISTA</label>
-            <select id="apex-o-track" class="apex-input" style="margin-top:4px">${trackOptions}</select>
-          </div>
-          <div>
-            <label style="font-size:11px;color:#94a3b8;font-weight:700">MODALIDAD</label>
-            <select id="apex-o-mode" class="apex-input" style="margin-top:4px">
-              <option value="race" ${state.onlineMode === 'race' ? 'selected' : ''}>Correr en pista (Carrera)</option>
-              <option value="practice" ${state.onlineMode === 'practice' ? 'selected' : ''}>Entrenamiento libre</option>
-              <option value="openWorld" ${state.onlineMode === 'openWorld' ? 'selected' : ''}>Mundo abierto (Chile)</option>
-            </select>
-          </div>
-          <div>
-            <label style="font-size:11px;color:#94a3b8;font-weight:700">VUELTAS</label>
-            <select id="apex-o-laps" class="apex-input" style="margin-top:4px">
-              ${[2, 3, 5, 7].map((n) => `<option value="${n}" ${Number(state.onlineLaps || 3) === n ? 'selected' : ''}>${n}V</option>`).join('')}
-            </select>
-          </div>
-        </div>
-
-        <div style="display:flex;gap:8px;margin-bottom:14px">
-          <input id="apex-o-code" class="apex-input" value="${escapeHtml(state.onlineRoomCode)}" maxlength="12" placeholder="Código de sala (ej. PUBLICA)" />
-          <button type="button" class="apex-btn apex-btn-green" id="apex-o-join" style="white-space:nowrap;padding:10px 18px">CREAR / ENTRAR</button>
-        </div>
-
-        <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:10px">
-          <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#94a3b8;margin-bottom:6px">Salas activas</div>
-          ${roomsHtml}
-        </div>
+        ${joinControlsHtml}
       </div>
     `;
 
     bd.querySelector('#apex-m-close').onclick = closeModal;
+    const errClose = bd.querySelector('#apex-o-err-close');
+    if (errClose) {
+      errClose.onclick = () => {
+        state.onlineError = '';
+        renderOnlineModal(bd);
+      };
+    }
+
     const trackSel = bd.querySelector('#apex-o-track');
     const modeSel = bd.querySelector('#apex-o-mode');
     const lapsSel = bd.querySelector('#apex-o-laps');
     const syncHostRoom = () => {
+      if (!trackSel || !modeSel || !lapsSel) return;
       state.onlineCircuit = trackSel.value;
       state.onlineMode = modeSel.value;
       state.onlineLaps = Number(lapsSel.value) || 3;
-      if (state.onlineRoom && state.onlineRoom.hostId === state.wsId && state.ws?.readyState === 1) {
-        state.ws.send(JSON.stringify({
-          type: 'update_room',
+      if (state.onlineRoom && isLocalRoomHost(state.onlineRoom)) {
+        const eng = getEngine();
+        sendLegacyWs({
+          type: 'room:updateSettings',
           circuitId: state.onlineCircuit,
-          mode: state.onlineMode,
+          cityId: state.onlineRoom.cityId || 'san_felipe',
+          worldMode: state.onlineMode,
           laps: state.onlineLaps,
-        }));
+          lighting: eng?.settings?.lighting || state.onlineRoom.lighting || 'day',
+        });
       }
     };
-    trackSel.onchange = syncHostRoom;
-    modeSel.onchange = syncHostRoom;
-    lapsSel.onchange = syncHostRoom;
+    if (trackSel) trackSel.onchange = syncHostRoom;
+    if (modeSel) modeSel.onchange = syncHostRoom;
+    if (lapsSel) lapsSel.onchange = syncHostRoom;
+
+    const copyBtn = bd.querySelector('#apex-o-copy');
+    if (copyBtn && room?.code) {
+      copyBtn.onclick = async () => {
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(String(room.code));
+          } else {
+            const ta = document.createElement('textarea');
+            ta.value = String(room.code);
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+          }
+          showToast(`Código ${room.code} copiado.`);
+        } catch {
+          showToast(`Código de sala: ${room.code}`);
+        }
+      };
+    }
+
     const voiceOnBtn = bd.querySelector('#apex-o-voice-on');
     if (voiceOnBtn) voiceOnBtn.onclick = enableVoiceChat;
     const voiceMuteBtn = bd.querySelector('#apex-o-voice-mute');
     if (voiceMuteBtn) voiceMuteBtn.onclick = toggleVoiceMute;
     const voiceOffBtn = bd.querySelector('#apex-o-voice-off');
     if (voiceOffBtn) voiceOffBtn.onclick = () => disableVoiceChat(false);
+
     const leaveBtn = bd.querySelector('#apex-o-leave');
     if (leaveBtn) {
       leaveBtn.onclick = () => {
         pendingOnlineRoom = null;
         disableVoiceChat(true);
-        if (state.ws?.readyState === 1) state.ws.send(JSON.stringify({ type: 'leave' }));
+        if (state.ws?.readyState === 1) {
+          sendLegacyWs({ type: 'room:leave' });
+        }
+        clearOnlinePending();
         state.onlineRoom = null;
+        state.onlineRoomCode = '';
+        state.onlineError = '';
         refreshTopBar();
         renderOnlineModal(bd);
+        fetchOnlineRoomsList();
       };
     }
+
     const startBtn = bd.querySelector('#apex-o-start');
     if (startBtn) {
       startBtn.onclick = () => {
-        unlockRadioAudio();
-        if (state.ws?.readyState === 1) {
-          state.ws.send(JSON.stringify({ type: 'start_session' }));
-        } else {
-          showToast('Sin conexión al servidor online. Reintenta.');
+        try {
+          unlockRadioAudio();
+          if (!state.onlineRoom) return;
+          if (!isLocalRoomHost(state.onlineRoom)) {
+            setOnlineError('Solo el creador de la sala puede iniciar la carrera.');
+            return;
+          }
+          if ((state.onlineRoom.players?.length || 0) < 2) {
+            setOnlineError('Se necesitan al menos 2 corredores para iniciar la carrera.');
+            return;
+          }
+          sendLegacyWs(
+            { type: 'room:start' },
+            { expectReply: true, timeoutMsg: 'No se pudo iniciar la carrera. El servidor no respondió.' }
+          );
+        } catch (err) {
+          setOnlineError(err?.message || 'Error al iniciar la carrera.');
         }
       };
     }
-    bd.querySelector('#apex-o-join').onclick = () => {
-      unlockRadioAudio();
-      state.onlineCircuit = trackSel.value;
-      state.onlineMode = modeSel.value;
-      state.onlineLaps = Number(lapsSel.value) || 3;
-      state.onlineRoomCode = String(bd.querySelector('#apex-o-code').value || '').trim().toUpperCase() || 'PUBLICA';
-      const eng = getEngine();
-      const safeName = String(
-        state.pilotName ||
-          state.googleUser?.displayName ||
-          String(state.googleUser?.email || '').split('@')[0] ||
-          'Piloto'
-      );
-      const ws = ensureWs();
-      const sendJoin = () => ws.send(JSON.stringify({
-        type: 'join',
-        roomCode: state.onlineRoomCode,
-        circuitId: state.onlineCircuit,
-        mode: state.onlineMode,
-        laps: state.onlineLaps,
-        pilotName: safeName,
-        livery: eng?.customStyle || null,
-      }));
-      if (ws.readyState === 1) sendJoin();
-      else ws.addEventListener('open', sendJoin, { once: true });
-    };
+
+    const codeInput = bd.querySelector('#apex-o-code');
+    if (codeInput) {
+      codeInput.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          bd.querySelector('#apex-o-join')?.click();
+        }
+      });
+      codeInput.addEventListener('input', () => {
+        const cleaned = String(codeInput.value || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+        if (codeInput.value !== cleaned) codeInput.value = cleaned;
+        state.onlineRoomCode = cleaned;
+      });
+    }
+
+    const joinBtn = bd.querySelector('#apex-o-join');
+    if (joinBtn) {
+      joinBtn.onclick = () => {
+        try {
+          unlockRadioAudio();
+          if (trackSel) state.onlineCircuit = trackSel.value;
+          if (modeSel) state.onlineMode = modeSel.value;
+          if (lapsSel) state.onlineLaps = Number(lapsSel.value) || 3;
+          const rawCode = codeInput ? codeInput.value : state.onlineRoomCode;
+          const code = String(rawCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+          state.onlineRoomCode = code;
+
+          const safeName = getSafePilotName();
+          const livery = getSafeLivery();
+          const eng = getEngine();
+
+          if (!code) {
+            sendLegacyWs(
+              {
+                type: 'room:create',
+                name: safeName,
+                livery,
+                teamName: '',
+                teamColor: livery.primary,
+                circuitId: state.onlineCircuit || 'valencia',
+                cityId: 'san_felipe',
+                worldMode: state.onlineMode || 'race',
+                laps: Number(state.onlineLaps) || 3,
+                lighting: eng?.settings?.lighting || 'day',
+              },
+              { expectReply: true, timeoutMsg: 'No se pudo crear la sala. El servidor no respondió a tiempo.' }
+            );
+          } else {
+            sendLegacyWs(
+              {
+                type: 'room:join',
+                code,
+                name: safeName,
+                livery,
+                teamName: '',
+                teamColor: livery.primary,
+              },
+              { expectReply: true, timeoutMsg: 'No se pudo entrar a la sala. El servidor no respondió a tiempo.' }
+            );
+          }
+        } catch (err) {
+          setOnlineError(err?.message || 'Error al crear o entrar a la sala.');
+        }
+      };
+    }
+
+    const refreshBtn = bd.querySelector('#apex-o-refresh');
+    if (refreshBtn) {
+      refreshBtn.onclick = () => {
+        fetchOnlineRoomsList();
+      };
+    }
+
     bd.querySelectorAll('[data-join-code]').forEach((b) => {
       b.onclick = () => {
-        unlockRadioAudio();
-        const code = String(b.getAttribute('data-join-code') || 'PUBLICA');
-        state.onlineRoomCode = code;
-        const eng = getEngine();
-        const safeName = String(
-          state.pilotName ||
-            state.googleUser?.displayName ||
-            String(state.googleUser?.email || '').split('@')[0] ||
-            'Piloto'
-        );
-        const ws = ensureWs();
-        const sendJoin = () => ws.send(JSON.stringify({
-          type: 'join',
-          roomCode: code,
-          pilotName: safeName,
-          livery: eng?.customStyle || null,
-        }));
-        if (ws.readyState === 1) sendJoin();
-        else ws.addEventListener('open', sendJoin, { once: true });
+        try {
+          unlockRadioAudio();
+          const code = String(b.getAttribute('data-join-code') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+          if (!code) {
+            setOnlineError('Código de sala inválido.');
+            return;
+          }
+          state.onlineRoomCode = code;
+          const safeName = getSafePilotName();
+          const livery = getSafeLivery();
+          sendLegacyWs(
+            {
+              type: 'room:join',
+              code,
+              name: safeName,
+              livery,
+              teamName: '',
+              teamColor: livery.primary,
+            },
+            { expectReply: true, timeoutMsg: 'No se pudo entrar a la sala seleccionada.' }
+          );
+        } catch (err) {
+          setOnlineError(err?.message || 'Error al unirse a la sala.');
+        }
       };
     });
   }
@@ -3759,6 +5101,7 @@
         eng.touchControls.steerAnalog = 0;
       }
       updatePitRadio(eng, activeRace);
+      updateCareerPracticeHud(eng, activeRace);
     }, 180);
   }
 
@@ -3771,8 +5114,1181 @@
     document.body.appendChild(vig);
   }
 
+  // Seamless multi-octave tileable value noise (smooth FBM — zero white-noise pixelation!)
+  function createTileableNoise(seed, gridSize) {
+    let s = (seed >>> 0) || 1;
+    const rand = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    const grid = new Float32Array(gridSize * gridSize);
+    for (let i = 0; i < grid.length; i++) grid[i] = rand();
+
+    const sample = (u, v, freq) => {
+      const f = Math.min(Math.max(1, Math.round(freq)), gridSize);
+      const x = (((u * f) % f) + f) % f;
+      const y = (((v * f) % f) + f) % f;
+      const x0 = Math.floor(x) % f;
+      const y0 = Math.floor(y) % f;
+      const x1 = (x0 + 1) % f;
+      const y1 = (y0 + 1) % f;
+      const fx = x - Math.floor(x);
+      const fy = y - Math.floor(y);
+      const sx = fx * fx * (3 - 2 * fx);
+      const sy = fy * fy * (3 - 2 * fy);
+      const n00 = grid[y0 * gridSize + x0];
+      const n10 = grid[y0 * gridSize + x1];
+      const n01 = grid[y1 * gridSize + x0];
+      const n11 = grid[y1 * gridSize + x1];
+      const nx0 = n00 + (n10 - n00) * sx;
+      const nx1 = n01 + (n11 - n01) * sx;
+      return nx0 + (nx1 - nx0) * sy;
+    };
+
+    return (u, v, octaves = 4, baseFreq = 8) => {
+      let sum = 0;
+      let amp = 0.5;
+      let norm = 0;
+      let freq = baseFreq;
+      for (let i = 0; i < octaves; i++) {
+        sum += sample(u, v, Math.min(freq, gridSize)) * amp;
+        norm += amp;
+        amp *= 0.5;
+        freq *= 2;
+      }
+      return sum / (norm || 1);
+    };
+  }
+
+  function buildNormalCanvasFromHeight(heights, w, h, strength) {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(w, h);
+    const d = img.data;
+    for (let y = 0; y < h; y++) {
+      const ym = (y - 1 + h) % h;
+      const yp = (y + 1) % h;
+      for (let x = 0; x < w; x++) {
+        const xm = (x - 1 + w) % w;
+        const xp = (x + 1) % w;
+        const tl = heights[ym * w + xm];
+        const t = heights[ym * w + x];
+        const tr = heights[ym * w + xp];
+        const l = heights[y * w + xm];
+        const r = heights[y * w + xp];
+        const bl = heights[yp * w + xm];
+        const b = heights[yp * w + x];
+        const br = heights[yp * w + xp];
+        const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
+        const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+        const inv = 1 / Math.hypot(dx, dy, 1);
+        const idx = (y * w + x) * 4;
+        d[idx] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
+        d[idx + 1] = Math.round((-dy * inv * 0.5 + 0.5) * 255);
+        d[idx + 2] = Math.round((inv * 0.5 + 0.5) * 255);
+        d[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  }
+
+  function applySmoothTexSettings(tex, maxAniso, isColor, repeatX, repeatY) {
+    if (!tex) return;
+    tex.colorSpace = isColor ? 'srgb' : '';
+    tex.wrapS = 1000; // THREE.RepeatWrapping
+    tex.wrapT = 1000; // THREE.RepeatWrapping
+    tex.minFilter = 1008; // THREE.LinearMipmapLinearFilter
+    tex.magFilter = 1006; // THREE.LinearFilter
+    tex.generateMipmaps = true;
+    tex.anisotropy = maxAniso;
+    if (repeatX !== undefined && repeatY !== undefined && tex.repeat?.set) {
+      tex.repeat.set(repeatX, repeatY);
+    }
+    tex.needsUpdate = true;
+  }
+
+  // Realistic Motorsport Asphalt Generator (1024x1024 smooth aggregate + rubber racing groove + soft seams)
+  function upgradeAsphaltTextures(eng) {
+    const tex = eng?.textures;
+    if (!tex || !tex.asphaltMap || tex.__apexAsphaltUpgraded) return;
+    tex.__apexAsphaltUpgraded = true;
+
+    const maxAniso = Math.min(eng.renderer?.capabilities?.getMaxAnisotropy?.() || 8, 16);
+    const SIZE = 1024;
+
+    const colC = document.createElement('canvas');
+    colC.width = SIZE;
+    colC.height = SIZE;
+    const colCtx = colC.getContext('2d');
+
+    const roughC = document.createElement('canvas');
+    roughC.width = SIZE;
+    roughC.height = SIZE;
+    const roughCtx = roughC.getContext('2d');
+
+    const colImg = colCtx.createImageData(SIZE, SIZE);
+    const roughImg = roughCtx.createImageData(SIZE, SIZE);
+    const cd = colImg.data;
+    const rd = roughImg.data;
+    const heights = new Float32Array(SIZE * SIZE);
+
+    const fbmMacro = createTileableNoise(19403, 16);
+    const fbmMid = createTileableNoise(31121, 64);
+    const fbmFine = createTileableNoise(57217, 128);
+    const fbmMicro = createTileableNoise(88173, 256);
+
+    for (let y = 0; y < SIZE; y++) {
+      const v = y / SIZE;
+      for (let x = 0; x < SIZE; x++) {
+        const u = x / SIZE;
+
+        // Smooth multi-scale aggregate height (no white-noise spikes!)
+        const macro = fbmMacro(u, v, 3, 4);        // large weathering patches
+        const mid = fbmMid(u, v, 3, 18);           // subtle paving streaks
+        const fine = fbmFine(u, v, 2, 64);         // bitumen grain
+        const micro = fbmMicro(u, v, 2, 160);      // fine crushed stone
+
+        // Organic tire-rubber racing groove (soft feathered bands, no hard vertical bars)
+        const trackWarp = (macro - 0.5) * 0.032;
+        const leftGroove = Math.exp(-Math.pow((u - (0.31 + trackWarp)) / 0.13, 2));
+        const rightGroove = Math.exp(-Math.pow((u - (0.69 + trackWarp)) / 0.13, 2));
+        const centerBand = Math.exp(-Math.pow((u - 0.5) / 0.24, 2)) * 0.32;
+        const rubber = Math.min(1, (leftGroove + rightGroove) * 0.62 + centerBand);
+
+        // Mild shoulder dust fading smoothly toward edges
+        const edgeDist = Math.abs(u - 0.5) * 2;
+        const shoulder = Math.pow(Math.max(0, (edgeDist - 0.78) / 0.22), 1.6);
+
+        // Base realistic cool-charcoal asphalt color (around RGB 64..86, darker 46..58 in rubber line)
+        const aggregate = (fine - 0.5) * 14 + (micro - 0.5) * 10;
+        const patch = (macro - 0.5) * 13 + (mid - 0.5) * 7;
+        const luma = 73 + patch + aggregate - rubber * 16 + shoulder * 15;
+
+        const rCol = Math.max(28, Math.min(138, Math.round(luma - 0.5 + shoulder * 5)));
+        const gCol = Math.max(30, Math.min(140, Math.round(luma + 0.5 + shoulder * 3.5)));
+        const bCol = Math.max(33, Math.min(144, Math.round(luma + 3.0)));
+
+        const i = (y * SIZE + x) * 4;
+        cd[i] = rCol;
+        cd[i + 1] = gCol;
+        cd[i + 2] = bCol;
+        cd[i + 3] = 255;
+
+        // Smooth PBR roughness: rubbered racing line is subtly satin (0.58-0.66), shoulders matte (0.85-0.93)
+        const roughVal = 228 - rubber * 62 + (fine - 0.5) * 18 + (micro - 0.5) * 10 + shoulder * 16;
+        const rv = Math.max(138, Math.min(246, Math.round(roughVal)));
+        rd[i] = rv;
+        rd[i + 1] = rv;
+        rd[i + 2] = rv;
+        rd[i + 3] = 255;
+
+        // Smooth height field for gentle realistic relief (zero harsh pixel jumps)
+        heights[y * SIZE + x] = Math.max(0, Math.min(1, 0.5 + (fine - 0.5) * 0.42 + (micro - 0.5) * 0.36 + (mid - 0.5) * 0.14));
+      }
+    }
+    colCtx.putImageData(colImg, 0, 0);
+    roughCtx.putImageData(roughImg, 0, 0);
+
+    // Subtle PRNG for anti-aliased mineral flecks, soft seams, and crisp painted track lines
+    let seed = 42071;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+
+    // Rounded crushed-stone quartz & basalt flecks (soft circles, NOT square blocks!)
+    for (let i = 0; i < 6200; i++) {
+      const fx = rnd() * SIZE;
+      const fy = rnd() * SIZE;
+      const fr = 0.55 + rnd() * 1.15;
+      const light = rnd() > 0.45;
+      colCtx.fillStyle = light
+        ? `rgba(175, 180, 188, ${(0.08 + rnd() * 0.10).toFixed(3)})`
+        : `rgba(28, 30, 34, ${(0.10 + rnd() * 0.12).toFixed(3)})`;
+      colCtx.beginPath();
+      colCtx.arc(fx, fy, fr, 0, Math.PI * 2);
+      colCtx.fill();
+    }
+
+    // Soft feathered longitudinal tire wear wisps (subtle gradients, never hard rectangles)
+    for (let i = 0; i < 18; i++) {
+      const laneCenter = (rnd() < 0.5 ? 0.31 : 0.69) + (rnd() - 0.5) * 0.14;
+      const x0 = laneCenter * SIZE;
+      const w = 16 + rnd() * 34;
+      const g = colCtx.createLinearGradient(x0 - w, 0, x0 + w, 0);
+      const a = (0.03 + rnd() * 0.04).toFixed(3);
+      g.addColorStop(0, 'rgba(18,20,24,0)');
+      g.addColorStop(0.5, `rgba(18,20,24,${a})`);
+      g.addColorStop(1, 'rgba(18,20,24,0)');
+      colCtx.fillStyle = g;
+      colCtx.fillRect(x0 - w, 0, w * 2, SIZE);
+    }
+
+    // Subtle transverse paving joint seams (hairline soft dark lines)
+    for (const sy of [256, 768]) {
+      const g = colCtx.createLinearGradient(0, sy - 5, 0, sy + 5);
+      g.addColorStop(0, 'rgba(20,22,26,0)');
+      g.addColorStop(0.5, 'rgba(20,22,26,0.16)');
+      g.addColorStop(1, 'rgba(20,22,26,0)');
+      colCtx.fillStyle = g;
+      colCtx.fillRect(0, sy - 5, SIZE, 10);
+    }
+
+    // Subtle sealed asphalt micro-cracks (organic tapered strokes)
+    colCtx.lineCap = 'round';
+    colCtx.lineJoin = 'round';
+    for (let c = 0; c < 4; c++) {
+      let cx = 140 + rnd() * (SIZE - 280);
+      let cy = rnd() * SIZE;
+      colCtx.strokeStyle = 'rgba(22, 24, 28, 0.24)';
+      colCtx.lineWidth = 1.4;
+      colCtx.beginPath();
+      colCtx.moveTo(cx, cy);
+      for (let s = 0; s < 14; s++) {
+        cx += (rnd() - 0.5) * 34;
+        cy += 14 + rnd() * 20;
+        colCtx.lineTo(cx, cy);
+      }
+      colCtx.stroke();
+    }
+
+    // Crisp anti-aliased painted white track edge lines with slight natural rubber wear
+    for (const lx of [22, SIZE - 42]) {
+      const lineGrad = colCtx.createLinearGradient(lx, 0, lx + 20, 0);
+      lineGrad.addColorStop(0, 'rgba(232,236,242,0.0)');
+      lineGrad.addColorStop(0.12, 'rgba(232,236,242,0.92)');
+      lineGrad.addColorStop(0.88, 'rgba(232,236,242,0.92)');
+      lineGrad.addColorStop(1, 'rgba(232,236,242,0.0)');
+      colCtx.fillStyle = lineGrad;
+      colCtx.fillRect(lx, 0, 20, SIZE);
+    }
+    // Delicate brushed edge wear along the white line
+    for (let i = 0; i < 420; i++) {
+      const sideX = rnd() < 0.5 ? 20 + rnd() * 22 : SIZE - 42 + rnd() * 22;
+      colCtx.fillStyle = `rgba(60,64,72,${(0.10 + rnd() * 0.14).toFixed(3)})`;
+      colCtx.beginPath();
+      colCtx.arc(sideX, rnd() * SIZE, 0.8 + rnd() * 1.8, 0, Math.PI * 2);
+      colCtx.fill();
+    }
+
+    // Mild physical Sobel normal map (0.92 instead of old harsh 3.4!)
+    const normC = buildNormalCanvasFromHeight(heights, SIZE, SIZE, 0.92);
+
+    tex.asphaltMap.image = colC;
+    applySmoothTexSettings(tex.asphaltMap, maxAniso, true);
+    if (tex.asphaltNormal) {
+      tex.asphaltNormal.image = normC;
+      applySmoothTexSettings(tex.asphaltNormal, maxAniso, false);
+    }
+    if (tex.asphaltRoughness) {
+      tex.asphaltRoughness.image = roughC;
+      applySmoothTexSettings(tex.asphaltRoughness, maxAniso, false);
+    }
+
+    // Smooth existing kerb / grass / gravel texture filtering too
+    for (const [key, isCol] of [
+      ['kerbMap', true], ['kerbNormal', false],
+      ['grassMap', true], ['grassNormal', false],
+      ['gravelMap', true], ['gravelNormal', false],
+      ['concreteMap', true], ['concreteNormal', false],
+    ]) {
+      if (tex[key]) applySmoothTexSettings(tex[key], maxAniso, isCol);
+    }
+  }
+
+  // Color helpers for generating layered contour racing stripes inspired by the user's reference kart
+  function hexToRgbObj(c) {
+    if (c && typeof c === 'object' && typeof c.r === 'number') {
+      return { r: Math.round(c.r * 255), g: Math.round(c.g * 255), b: Math.round(c.b * 255) };
+    }
+    const hex = String(c || '#199ca3').replace('#', '');
+    const full = hex.length === 3 ? hex.split('').map((ch) => ch + ch).join('') : hex.padEnd(6, '0').slice(0, 6);
+    const n = parseInt(full, 16) || 0x199ca3;
+    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+  }
+
+  function shadeRgb(rgb, factor, lift = 0) {
+    const r = Math.max(0, Math.min(255, Math.round(rgb.r * factor + lift)));
+    const g = Math.max(0, Math.min(255, Math.round(rgb.g * factor + lift)));
+    const b = Math.max(0, Math.min(255, Math.round(rgb.b * factor + lift)));
+    return `rgb(${r},${g},${b})`;
+  }
+
+  function createKartBodyStripeCanvas(primaryRgb, accentRgb) {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 512;
+    const ctx = c.getContext('2d');
+    // Layered contour racing stripes matching the sleek stepped teal look in the reference render
+    const grad = ctx.createLinearGradient(0, 0, 0, 512);
+    grad.addColorStop(0.0, shadeRgb(primaryRgb, 0.72, 10));
+    grad.addColorStop(0.14, shadeRgb(primaryRgb, 1.0, 26));
+    grad.addColorStop(0.24, shadeRgb(primaryRgb, 1.08, 62)); // crisp highlight crest band
+    grad.addColorStop(0.32, shadeRgb(primaryRgb, 0.96, 8));
+    grad.addColorStop(0.55, shadeRgb(primaryRgb, 0.85, 0));
+    grad.addColorStop(0.68, shadeRgb(primaryRgb, 1.02, 34));
+    grad.addColorStop(0.76, shadeRgb(primaryRgb, 0.62, 0));
+    grad.addColorStop(1.0, shadeRgb(primaryRgb, 0.42, 0));
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Subtle crisp pinstripe accent along upper crease
+    ctx.fillStyle = shadeRgb(primaryRgb, 1.15, 78);
+    ctx.fillRect(0, 118, 512, 14);
+    ctx.fillStyle = shadeRgb(accentRgb, 1.0, 12);
+    ctx.globalAlpha = 0.22;
+    ctx.fillRect(0, 134, 512, 6);
+    ctx.globalAlpha = 1.0;
+
+    // Fine carbon-shadow lower skirt line
+    ctx.fillStyle = 'rgba(10,16,22,0.45)';
+    ctx.fillRect(0, 442, 512, 70);
+    return c;
+  }
+
+  function createRacingSuitCanvas(primaryRgb, accentRgb) {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 512;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = shadeRgb(primaryRgb, 0.92, 4);
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Subtle quilted fabric weave shading
+    ctx.fillStyle = 'rgba(0,0,0,0.06)';
+    for (let y = 0; y < 512; y += 16) ctx.fillRect(0, y, 512, 1);
+
+    // White front chest racing panel (iconic reference image detail!)
+    ctx.fillStyle = '#e8edf2';
+    ctx.beginPath();
+    ctx.roundRect(166, 86, 180, 290, 24);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(15,23,42,0.22)';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    // Accent shoulder/side stripes
+    ctx.fillStyle = shadeRgb(accentRgb, 1.0, 10);
+    ctx.fillRect(0, 56, 512, 20);
+    ctx.fillRect(118, 0, 22, 512);
+    ctx.fillRect(372, 0, 22, 512);
+    ctx.fillStyle = 'rgba(255,255,255,0.42)';
+    ctx.fillRect(142, 0, 6, 512);
+    ctx.fillRect(364, 0, 6, 512);
+
+    // Sponsor-style embroidered chest badges
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(192, 148, 56, 26);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(198, 154, 18, 14);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(220, 156, 22, 10);
+
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(268, 150, 54, 22);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('APEX', 295, 161);
+
+    // Subtle red/blue collar stripe
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(216, 48, 80, 8);
+    ctx.fillStyle = '#2563eb';
+    ctx.fillRect(224, 58, 64, 6);
+    return c;
+  }
+
+  function createAeroHelmetCanvas(primaryRgb, accentRgb) {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = shadeRgb(primaryRgb, 0.96, 8);
+    ctx.fillRect(0, 0, 512, 256);
+
+    // Metallic glossy crown sheen
+    const g = ctx.createLinearGradient(0, 0, 0, 256);
+    g.addColorStop(0, 'rgba(255,255,255,0.28)');
+    g.addColorStop(0.42, 'rgba(255,255,255,0.0)');
+    g.addColorStop(1, 'rgba(0,0,0,0.34)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 512, 256);
+
+    // Bold dual racing stripes sweeping front-to-back across helmet crown & chin (reference image look)
+    ctx.fillStyle = shadeRgb(accentRgb, 1.04, 18);
+    ctx.fillRect(108, 0, 24, 256);
+    ctx.fillRect(142, 0, 24, 256);
+    ctx.fillRect(346, 0, 24, 256);
+    ctx.fillRect(380, 0, 24, 256);
+    ctx.fillStyle = shadeRgb(primaryRgb, 1.15, 65);
+    ctx.fillRect(132, 0, 10, 256);
+    ctx.fillRect(370, 0, 10, 256);
+
+    // Sleek racing brow & side accent lines
+    ctx.fillStyle = shadeRgb(accentRgb, 1.0, 12);
+    ctx.fillRect(0, 76, 512, 16);
+    ctx.fillStyle = 'rgba(248,250,252,0.72)';
+    ctx.fillRect(0, 72, 512, 4);
+
+    // Lower dark chin/neck trim band
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 214, 512, 42);
+    return c;
+  }
+
+  function createDetailedTireSidewallCanvas() {
+    const SIZE = 512;
+    const c = document.createElement('canvas');
+    c.width = SIZE;
+    c.height = SIZE;
+    const ctx = c.getContext('2d');
+    const cx = SIZE / 2;
+    const cy = SIZE / 2;
+
+    // Deep natural rubber base with subtle molded radial sheen
+    const bg = ctx.createRadialGradient(cx, cy, SIZE * 0.24, cx, cy, SIZE * 0.5);
+    bg.addColorStop(0, '#131519');
+    bg.addColorStop(0.55, '#1d2026');
+    bg.addColorStop(0.84, '#181a1f');
+    bg.addColorStop(1, '#101216');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, SIZE, SIZE);
+
+    // Molded sidewall concentric ribs
+    for (const r of [SIZE * 0.30, SIZE * 0.32, SIZE * 0.445, SIZE * 0.465]) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Crisp curved white racing tire lettering (APEX RACING) opposite sides
+    const drawArcText = (text, startAngle, radius) => {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.font = 'bold 26px "Chakra Petch", sans-serif';
+      ctx.fillStyle = '#e5e9f0';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const step = 0.145;
+      let a = startAngle - ((text.length - 1) * step) / 2;
+      for (const ch of text) {
+        ctx.save();
+        ctx.rotate(a);
+        ctx.translate(0, -radius);
+        ctx.fillText(ch, 0, 0);
+        ctx.restore();
+        a += step;
+      }
+      ctx.restore();
+    };
+    drawArcText('APEX RACING', 0, SIZE * 0.388);
+    drawArcText('APEX RACING', Math.PI, SIZE * 0.388);
+    // Subtle small side spec markers
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = '#cbd5e1';
+    for (const ang of [Math.PI * 0.5, Math.PI * 1.5]) {
+      ctx.save();
+      ctx.rotate(ang);
+      ctx.fillRect(-10, -SIZE * 0.394, 20, 6);
+      ctx.restore();
+    }
+    ctx.restore();
+    return c;
+  }
+
+  function createGroovedTireTreadCanvas() {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 512;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#1d2025';
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Subtle matte road-dust sheen across center contact patch
+    const g = ctx.createLinearGradient(0, 0, 512, 0);
+    g.addColorStop(0, '#14161a');
+    g.addColorStop(0.22, '#24272d');
+    g.addColorStop(0.5, '#282c33');
+    g.addColorStop(0.78, '#24272d');
+    g.addColorStop(1, '#14161a');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 512, 512);
+
+    // 4 crisp circumferential rain/tread grooves like the reference slick/sport kart tire
+    for (const gx of [96, 198, 314, 416]) {
+      ctx.fillStyle = '#090a0c';
+      ctx.fillRect(gx - 9, 0, 18, 512);
+      ctx.fillStyle = 'rgba(255,255,255,0.04)';
+      ctx.fillRect(gx + 9, 0, 2, 512);
+    }
+    // Fine diagonal shoulder sipes
+    ctx.strokeStyle = 'rgba(8,9,11,0.72)';
+    ctx.lineWidth = 4;
+    for (let y = -64; y < 576; y += 34) {
+      ctx.beginPath();
+      ctx.moveTo(10, y);
+      ctx.lineTo(86, y + 18);
+      ctx.moveTo(502, y);
+      ctx.lineTo(426, y + 18);
+      ctx.stroke();
+    }
+    return c;
+  }
+
+  // Shared geometry helpers borrowing live Three.js BufferGeometry & Float32BufferAttribute constructors
+  function getThreeCtors(eng) {
+    if (eng.__apexThreeCtors) return eng.__apexThreeCtors;
+    let MeshCtor = null;
+    let GroupCtor = null;
+    let RawBufGeo = null;
+    let FloatAttr = null;
+    let StdMat = null;
+    let PhysMat = null;
+    let TexCtor = eng.textures?.asphaltMap?.constructor || null;
+    let Vec2Ctor = null;
+    let ColorCtor = null;
+
+    eng.scene?.traverse((obj) => {
+      if (!GroupCtor && obj.type === 'Group') GroupCtor = obj.constructor;
+      if (!MeshCtor && obj.isMesh) MeshCtor = obj.constructor;
+      if (obj.isMesh && obj.geometry) {
+        if (!RawBufGeo && obj.geometry.type === 'BufferGeometry') RawBufGeo = obj.geometry.constructor;
+        if (!FloatAttr && obj.geometry.attributes?.position) FloatAttr = obj.geometry.attributes.position.constructor;
+      }
+      const mats = obj.material ? (Array.isArray(obj.material) ? obj.material : [obj.material]) : [];
+      for (const m of mats) {
+        if (!m) continue;
+        if (!PhysMat && m.isMeshPhysicalMaterial) PhysMat = m.constructor;
+        if (!StdMat && m.isMeshStandardMaterial && !m.isMeshPhysicalMaterial) StdMat = m.constructor;
+        if (!Vec2Ctor && m.normalScale?.set) Vec2Ctor = m.normalScale.constructor;
+        if (!ColorCtor && m.color?.isColor) ColorCtor = m.color.constructor;
+      }
+    });
+
+    if (!MeshCtor || !GroupCtor || !RawBufGeo || !FloatAttr || !StdMat || !TexCtor) return null;
+    const ctors = {
+      Mesh: MeshCtor,
+      Group: GroupCtor,
+      BufferGeometry: RawBufGeo,
+      FloatAttr,
+      StdMat,
+      PhysMat: PhysMat || StdMat,
+      CanvasTexture: TexCtor,
+      Vec2: Vec2Ctor,
+      Color: ColorCtor,
+    };
+    eng.__apexThreeCtors = ctors;
+    return ctors;
+  }
+
+  function makeGeoFromBuffers(ctors, pos, uvs, idx) {
+    const g = new ctors.BufferGeometry();
+    g.setAttribute('position', new ctors.FloatAttr(pos, 3));
+    g.setAttribute('uv', new ctors.FloatAttr(uvs, 2));
+    if (idx && idx.length) g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  }
+
+  function pushQuad(pos, uvs, idx, a, b, c, d, u0 = 0, v0 = 0, u1 = 1, v1 = 1) {
+    const base = pos.length / 3;
+    pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2]);
+    uvs.push(u0, v0, u1, v0, u1, v1, u0, v1);
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+
+  // Build closed sculpted lofted bodywork from cross-section rings (each ring has matching vertex count)
+  function makeLoftGeo(ctors, rings, capEnds = true, uvByHeight = false) {
+    const pos = [];
+    const uvs = [];
+    const idx = [];
+    const nR = rings.length;
+    const nP = rings[0].pts.length;
+    let minY = Infinity, maxY = -Infinity;
+    if (uvByHeight) {
+      for (const ring of rings) {
+        for (const pt of ring.pts) {
+          if (pt[1] < minY) minY = pt[1];
+          if (pt[1] > maxY) maxY = pt[1];
+        }
+      }
+    }
+    const spanY = Math.max(0.001, maxY - minY);
+    const vOf = (pt, fallback) => uvByHeight ? ((pt[1] - minY) / spanY) : fallback;
+    for (let r = 0; r < nR - 1; r++) {
+      const r0 = rings[r];
+      const r1 = rings[r + 1];
+      const fb0 = r / (nR - 1);
+      const fb1 = (r + 1) / (nR - 1);
+      for (let p = 0; p < nP; p++) {
+        const pn = (p + 1) % nP;
+        const a = r0.pts[p], b = r0.pts[pn], c = r1.pts[pn], d = r1.pts[p];
+        const base = pos.length / 3;
+        pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2]);
+        if (uvByHeight) {
+          uvs.push(fb0, vOf(a, fb0), fb0, vOf(b, fb0), fb1, vOf(c, fb1), fb1, vOf(d, fb1));
+        } else {
+          const u0 = p / nP, u1 = (p + 1) / nP;
+          uvs.push(u0, fb0, u1, fb0, u1, fb1, u0, fb1);
+        }
+        idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      }
+    }
+    if (capEnds && nP >= 3) {
+      const cap = (ring, flip) => {
+        const c = [0, 0, 0];
+        for (const pt of ring.pts) { c[0] += pt[0]; c[1] += pt[1]; c[2] += pt[2]; }
+        c[0] /= nP; c[1] /= nP; c[2] /= nP;
+        const ci = pos.length / 3;
+        pos.push(c[0], c[1], c[2]);
+        uvs.push(0.5, 0.5);
+        for (let p = 0; p < nP; p++) {
+          const pn = (p + 1) % nP;
+          const a = ring.pts[p];
+          const b = ring.pts[pn];
+          const ai = pos.length / 3;
+          pos.push(a[0], a[1], a[2], b[0], b[1], b[2]);
+          uvs.push(0, 0, 1, 0);
+          if (flip) idx.push(ci, ai + 1, ai);
+          else idx.push(ci, ai, ai + 1);
+        }
+      };
+      cap(rings[0], true);
+      cap(rings[nR - 1], false);
+    }
+    return makeGeoFromBuffers(ctors, pos, uvs, idx);
+  }
+
+  function makeBoxGeoCustom(ctors, w, h, d, cx = 0, cy = 0, cz = 0) {
+    const hw = w * 0.5, hh = h * 0.5, hd = d * 0.5;
+    const x0 = cx - hw, x1 = cx + hw;
+    const y0 = cy - hh, y1 = cy + hh;
+    const z0 = cz - hd, z1 = cz + hd;
+    const pos = [], uvs = [], idx = [];
+    pushQuad(pos, uvs, idx, [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]); // +Z
+    pushQuad(pos, uvs, idx, [x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]); // -Z
+    pushQuad(pos, uvs, idx, [x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]); // +X
+    pushQuad(pos, uvs, idx, [x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]); // -X
+    pushQuad(pos, uvs, idx, [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]); // +Y
+    pushQuad(pos, uvs, idx, [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]); // -Y
+    return makeGeoFromBuffers(ctors, pos, uvs, idx);
+  }
+
+  // Cylinder along X axis (for wheels, axles, rims) or arbitrary segment
+  function makeCylinderAlongX(ctors, rOut, rIn, width, segs = 28, caps = true) {
+    const hw = width * 0.5;
+    const pos = [], uvs = [], idx = [];
+    for (let i = 0; i < segs; i++) {
+      const a0 = (i / segs) * Math.PI * 2;
+      const a1 = ((i + 1) / segs) * Math.PI * 2;
+      const c0 = Math.cos(a0), s0 = Math.sin(a0);
+      const c1 = Math.cos(a1), s1 = Math.sin(a1);
+      const v0 = i / segs, v1 = (i + 1) / segs;
+      pushQuad(pos, uvs, idx,
+        [-hw, s0 * rOut, c0 * rOut],
+        [hw, s0 * rOut, c0 * rOut],
+        [hw, s1 * rOut, c1 * rOut],
+        [-hw, s1 * rOut, c1 * rOut],
+        0, v0, 1, v1
+      );
+      if (caps) {
+        if (rIn > 0) {
+          // Outer & inner flat sidewall rings
+          pushQuad(pos, uvs, idx,
+            [hw, s0 * rIn, c0 * rIn], [hw, s0 * rOut, c0 * rOut],
+            [hw, s1 * rOut, c1 * rOut], [hw, s1 * rIn, c1 * rIn],
+            0.5 + c0 * (rIn / (rOut * 2)), 0.5 + s0 * (rIn / (rOut * 2)),
+            0.5 + c1 * 0.5, 0.5 + s1 * 0.5
+          );
+          pushQuad(pos, uvs, idx,
+            [-hw, s0 * rOut, c0 * rOut], [-hw, s0 * rIn, c0 * rIn],
+            [-hw, s1 * rIn, c1 * rIn], [-hw, s1 * rOut, c1 * rOut],
+            0.5 + c0 * 0.5, 0.5 + s0 * 0.5,
+            0.5 + c1 * (rIn / (rOut * 2)), 0.5 + s1 * (rIn / (rOut * 2))
+          );
+          // Inner barrel
+          pushQuad(pos, uvs, idx,
+            [hw, s0 * rIn, c0 * rIn], [-hw, s0 * rIn, c0 * rIn],
+            [-hw, s1 * rIn, c1 * rIn], [hw, s1 * rIn, c1 * rIn],
+            0, v0, 1, v1
+          );
+        } else {
+          const ciR = pos.length / 3;
+          pos.push(hw, 0, 0); uvs.push(0.5, 0.5);
+          const arR = pos.length / 3;
+          pos.push(hw, s0 * rOut, c0 * rOut, hw, s1 * rOut, c1 * rOut);
+          uvs.push(0.5 + c0 * 0.5, 0.5 + s0 * 0.5, 0.5 + c1 * 0.5, 0.5 + s1 * 0.5);
+          idx.push(ciR, arR + 1, arR);
+
+          const ciL = pos.length / 3;
+          pos.push(-hw, 0, 0); uvs.push(0.5, 0.5);
+          const arL = pos.length / 3;
+          pos.push(-hw, s0 * rOut, c0 * rOut, -hw, s1 * rOut, c1 * rOut);
+          uvs.push(0.5 + c0 * 0.5, 0.5 + s0 * 0.5, 0.5 + c1 * 0.5, 0.5 + s1 * 0.5);
+          idx.push(ciL, arL, arL + 1);
+        }
+      }
+    }
+    return makeGeoFromBuffers(ctors, pos, uvs, idx);
+  }
+
+  function makeSidewallDiscGeo(ctors, rIn, rOut, segs = 32) {
+    const pos = [], uvs = [], idx = [];
+    for (let i = 0; i < segs; i++) {
+      const a0 = (i / segs) * Math.PI * 2;
+      const a1 = ((i + 1) / segs) * Math.PI * 2;
+      const c0 = Math.cos(a0), s0 = Math.sin(a0);
+      const c1 = Math.cos(a1), s1 = Math.sin(a1);
+      const riN = (rIn / rOut) * 0.49;
+      const roN = 0.49;
+      const b = pos.length / 3;
+      pos.push(0, s0 * rIn, c0 * rIn, 0, s0 * rOut, c0 * rOut, 0, s1 * rOut, c1 * rOut, 0, s1 * rIn, c1 * rIn);
+      uvs.push(
+        0.5 + c0 * riN, 0.5 + s0 * riN,
+        0.5 + c0 * roN, 0.5 + s0 * roN,
+        0.5 + c1 * roN, 0.5 + s1 * roN,
+        0.5 + c1 * riN, 0.5 + s1 * riN
+      );
+      idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+    }
+    return makeGeoFromBuffers(ctors, pos, uvs, idx);
+  }
+
+  function makeTubeSegmentsGeo(ctors, points, radius = 0.015, radialSegs = 8) {
+    const pos = [], uvs = [], idx = [];
+    for (let s = 0; s < points.length - 1; s++) {
+      const p0 = points[s];
+      const p1 = points[s + 1];
+      const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2];
+      const len = Math.hypot(dx, dy, dz) || 1;
+      const tx = dx / len, ty = dy / len, tz = dz / len;
+      // Arbitrary perpendicular basis
+      const upX = Math.abs(ty) < 0.9 ? 0 : 1;
+      const upY = Math.abs(ty) < 0.9 ? 1 : 0;
+      const upZ = 0;
+      let bx = ty * upZ - tz * upY, by = tz * upX - tx * upZ, bz = tx * upY - ty * upX;
+      const bl = Math.hypot(bx, by, bz) || 1;
+      bx /= bl; by /= bl; bz /= bl;
+      const nx = by * tz - bz * ty, ny = bz * tx - bx * tz, nz = bx * ty - by * tx;
+
+      const base = pos.length / 3;
+      for (let i = 0; i <= radialSegs; i++) {
+        const a = (i / radialSegs) * Math.PI * 2;
+        const ca = Math.cos(a) * radius, sa = Math.sin(a) * radius;
+        const ox = bx * ca + nx * sa, oy = by * ca + ny * sa, oz = bz * ca + nz * sa;
+        pos.push(p0[0] + ox, p0[1] + oy, p0[2] + oz);
+        uvs.push(i / radialSegs, 0);
+        pos.push(p1[0] + ox, p1[1] + oy, p1[2] + oz);
+        uvs.push(i / radialSegs, 1);
+      }
+      for (let i = 0; i < radialSegs; i++) {
+        const k = base + i * 2;
+        idx.push(k, k + 1, k + 3, k, k + 3, k + 2);
+      }
+    }
+    return makeGeoFromBuffers(ctors, pos, uvs, idx);
+  }
+
+  // Upgrade every kart on screen to realistic sculpted bodywork, finned engine, 5-spoke wheels, white tire text & aero helmet
+  function upgradeSingleKart(eng, kartEntity, ctors) {
+    const visual = kartEntity?.visual;
+    if (!visual || visual.__apexKartV2 || !visual.chassisTiltGroup) return;
+    visual.__apexKartV2 = true;
+
+    const maxAniso = Math.min(eng.renderer?.capabilities?.getMaxAnisotropy?.() || 8, 16);
+    const tilt = visual.chassisTiltGroup;
+
+    // Sample kart's livery colors from existing meshes (preserve each racer's distinct color!)
+    let primaryRgb = { r: 28, g: 158, b: 162 }; // sleek teal default matching reference image
+    let accentRgb = { r: 229, g: 214, b: 55 };  // racing yellow default
+    for (const child of tilt.children) {
+      const m = child?.material;
+      if (m?.isMeshPhysicalMaterial && m.color && !m.map) {
+        if (m.roughness <= 0.25 && child.position.y >= 0.20 && child.position.z > 0.3) {
+          primaryRgb = hexToRgbObj(m.color);
+          break;
+        }
+      }
+    }
+    for (const child of tilt.children) {
+      const m = child?.material;
+      if (m?.isMeshPhysicalMaterial && m.color && !m.map) {
+        const rgb = hexToRgbObj(m.color);
+        const diff = Math.abs(rgb.r - primaryRgb.r) + Math.abs(rgb.g - primaryRgb.g) + Math.abs(rgb.b - primaryRgb.b);
+        if (m.roughness <= 0.26 && diff > 90 && (rgb.r + rgb.g + rgb.b) > 220) {
+          accentRgb = rgb;
+          break;
+        }
+      }
+    }
+
+    // Shared high-detail wheel textures (cached on eng)
+    if (!eng.__apexWheelTex) {
+      const swTex = new ctors.CanvasTexture(createDetailedTireSidewallCanvas());
+      applySmoothTexSettings(swTex, maxAniso, true, 1, 1);
+      swTex.wrapS = 1001; swTex.wrapT = 1001;
+      const trTex = new ctors.CanvasTexture(createGroovedTireTreadCanvas());
+      applySmoothTexSettings(trTex, maxAniso, true, 1, 2);
+      eng.__apexWheelTex = { swTex, trTex };
+    }
+
+    const bodyTex = new ctors.CanvasTexture(createKartBodyStripeCanvas(primaryRgb, accentRgb));
+    applySmoothTexSettings(bodyTex, maxAniso, true, 1, 1);
+    const bodyMat = new ctors.PhysMat({
+      color: 0xffffff,
+      map: bodyTex,
+      metalness: 0.28,
+      roughness: 0.22,
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.08,
+      envMapIntensity: 1.55,
+      side: 2,
+    });
+    const bodyDarkMat = new ctors.StdMat({
+      color: 0x161a21,
+      metalness: 0.42,
+      roughness: 0.56,
+      side: 2,
+    });
+    const cageBlackMat = new ctors.StdMat({
+      color: 0x101318,
+      metalness: 0.55,
+      roughness: 0.36,
+      side: 2,
+    });
+    const engineFinMat = new ctors.StdMat({
+      color: 0x7c8490,
+      metalness: 0.78,
+      roughness: 0.32,
+      envMapIntensity: 1.55,
+      side: 2,
+    });
+    const engineBlockMat = new ctors.StdMat({
+      color: 0x262a31,
+      metalness: 0.62,
+      roughness: 0.46,
+      side: 2,
+    });
+    const seatBackMat = new ctors.StdMat({
+      color: 0xe6ebf0,
+      metalness: 0.08,
+      roughness: 0.42,
+      side: 2,
+    });
+    const rimMat = new ctors.StdMat({
+      color: 0x9aa2ad,
+      metalness: 0.88,
+      roughness: 0.26,
+      envMapIntensity: 1.8,
+      side: 2,
+    });
+    const rimInnerMat = new ctors.StdMat({
+      color: 0x3b4048,
+      metalness: 0.72,
+      roughness: 0.42,
+      side: 2,
+    });
+    const tireMat = new ctors.StdMat({
+      map: eng.__apexWheelTex.trTex,
+      color: 0xffffff,
+      roughness: 0.84,
+      metalness: 0.04,
+      envMapIntensity: 0.32,
+      side: 2,
+    });
+    const sidewallMat = new ctors.StdMat({
+      map: eng.__apexWheelTex.swTex,
+      color: 0xffffff,
+      roughness: 0.86,
+      metalness: 0.02,
+      envMapIntensity: 0.28,
+      side: 2,
+    });
+
+    // 1. UPGRADE ALL 4 WHEELS (slick grooved tread + white APEX lettering + concave 5-spoke grey alloy rim!)
+    const wheelConfigs = [
+      { r: 0.145, w: 0.145 }, // FL
+      { r: 0.145, w: 0.145 }, // FR
+      { r: 0.165, w: 0.23 },  // RL
+      { r: 0.165, w: 0.23 },  // RR
+    ];
+    if (Array.isArray(visual.wheelMeshes)) {
+      visual.wheelMeshes.forEach((wg, idx) => {
+        if (!wg) return;
+        const cfg = wheelConfigs[idx] || { r: 0.155, w: 0.18 };
+        // Hide original low-detail gold wheel children cleanly
+        for (const ch of wg.children) ch.visible = false;
+
+        const rRim = cfg.r * 0.56;
+        const hw = cfg.w * 0.5;
+
+        const tread = new ctors.Mesh(makeCylinderAlongX(ctors, cfg.r, rRim * 0.96, cfg.w, 30, false), tireMat);
+        tread.castShadow = true;
+        wg.add(tread);
+
+        const swGeo = makeSidewallDiscGeo(ctors, rRim * 0.96, cfg.r, 32);
+        const swR = new ctors.Mesh(swGeo, sidewallMat);
+        swR.position.set(hw * 0.98, 0, 0);
+        const swL = new ctors.Mesh(swGeo, sidewallMat);
+        swL.position.set(-hw * 0.98, 0, 0);
+        wg.add(swR, swL);
+
+        // Concave alloy rim barrel
+        const barrel = new ctors.Mesh(makeCylinderAlongX(ctors, rRim, rRim * 0.80, cfg.w * 0.84, 24, true), rimMat);
+        wg.add(barrel);
+
+        // Dark recessed brake disc backing inside rim
+        const hubBack = new ctors.Mesh(makeCylinderAlongX(ctors, rRim * 0.82, 0, cfg.w * 0.34, 18, true), rimInnerMat);
+        wg.add(hubBack);
+
+        // 5 crisp concave metallic alloy spokes (matching the grey 5-spoke wheels in the reference!)
+        const spokeGeo = makeBoxGeoCustom(ctors, cfg.w * 0.18, rRim * 0.78, rRim * 0.24, 0, rRim * 0.42, 0);
+        for (let side of [-1, 1]) {
+          for (let s = 0; s < 5; s++) {
+            const ang = (s / 5) * Math.PI * 2;
+            const spoke = new ctors.Mesh(spokeGeo, rimMat);
+            spoke.position.set(side * hw * 0.68, 0, 0);
+            spoke.rotation.x = ang;
+            wg.add(spoke);
+          }
+          // Center nut cap
+          const nut = new ctors.Mesh(makeCylinderAlongX(ctors, rRim * 0.24, 0, cfg.w * 0.16, 12, true), rimInnerMat);
+          nut.position.set(side * hw * 0.74, 0, 0);
+          wg.add(nut);
+        }
+      });
+    }
+
+    // 2. HIDE OLD SIMPLE BODYWORK PRIMITIVES (preserving steering wheel, LED dash, limbs, lights, axles, exhaust flame!)
+    for (const ch of tilt.children) {
+      if (!ch || !ch.isMesh) continue;
+      const p = ch.position;
+      const m = ch.material;
+      // Old wide front bumper / nose cone (z >= 0.56 and colored bodywork)
+      if (m?.isMeshPhysicalMaterial && p.z > 0.50 && p.y > 0.14 && p.y < 0.45 && Math.abs(p.x) < 0.35) {
+        ch.visible = false;
+      }
+      // Old flat side pods
+      if (m?.isMeshPhysicalMaterial && Math.abs(p.x) >= 0.36 && Math.abs(p.x) <= 0.62 && p.z > -0.45 && p.z < 0.52 && p.y < 0.26) {
+        ch.visible = false;
+      }
+      // Old Nassau number plate slab (we mount a sleek sloped fairing right there!)
+      if (m?.isMeshPhysicalMaterial && m.map && Math.abs(p.x) < 0.05 && p.z > 0.50 && p.z < 0.62 && p.y > 0.35) {
+        ch.visible = false;
+      }
+      // Old red-capped round cylinder engine block on the right
+      if (p.x > 0.22 && p.x < 0.42 && p.z > -0.46 && p.z < -0.22 && p.y > 0.15 && p.y < 0.49) {
+        if (!m?.emissive || m.emissive.getHex?.() === 0) ch.visible = false;
+      }
+      // Old boxy carbon seat backrest
+      if (Math.abs(p.x) < 0.05 && p.z > -0.40 && p.z < -0.28 && p.y > 0.28 && p.y < 0.42) {
+        ch.visible = false;
+      }
+      // Old chunky rear diffuser, fins & rear accent bar (keep red brake light!)
+      if (p.z < -0.85 && p.y < 0.30 && (!m?.emissive || m.emissive.getHex?.() === 0)) {
+        ch.visible = false;
+      }
+      // Old thick curved rear bumper TubeGeometry so only our crisp black tubular cage shows
+      if (ch.geometry?.type === 'TubeGeometry') {
+        const pts = ch.geometry.parameters?.path?.points;
+        if (Array.isArray(pts) && pts.length >= 4 && pts.every((pt) => pt && pt.z < -0.74)) {
+          ch.visible = false;
+        }
+      }
+    }
+
+    // 3. ATTACH SCULPTED BODYWORK GROUP (matching reference kart proportions & silhouette!)
+    const aeroGroup = new ctors.Group();
+
+    // 3a. Full-width contoured wrap-around front spoiler / bumper
+    const bumperRings = [
+      { pts: [[-0.64, 0.06, 0.80], [-0.64, 0.21, 0.84], [-0.62, 0.26, 0.88], [-0.62, 0.08, 0.90]] },
+      { pts: [[-0.44, 0.06, 0.98], [-0.44, 0.22, 0.98], [-0.42, 0.27, 1.05], [-0.42, 0.07, 1.11]] },
+      { pts: [[0.0, 0.06, 1.03], [0.0, 0.22, 1.03], [0.0, 0.27, 1.10], [0.0, 0.07, 1.16]] },
+      { pts: [[0.44, 0.06, 0.98], [0.44, 0.22, 0.98], [0.42, 0.27, 1.05], [0.42, 0.07, 1.11]] },
+      { pts: [[0.64, 0.06, 0.80], [0.64, 0.21, 0.84], [0.62, 0.26, 0.88], [0.62, 0.08, 0.90]] },
+    ];
+    const frontBumper = new ctors.Mesh(makeLoftGeo(ctors, bumperRings, true, true), bodyMat);
+    frontBumper.castShadow = true;
+    aeroGroup.add(frontBumper);
+
+    // Lower black front splitter tray linking bumper to nose
+    const splitter = new ctors.Mesh(makeBoxGeoCustom(ctors, 0.86, 0.032, 0.34, 0, 0.075, 0.92), bodyDarkMat);
+    aeroGroup.add(splitter);
+
+    // 3b. Tall sloped Nassau front fairing (wedge angled cleanly from bumper to steering column!)
+    const fairingRings = [
+      { pts: [[-0.14, 0.22, 0.99], [0.14, 0.22, 0.99], [0.19, 0.14, 0.92], [-0.19, 0.14, 0.92]] },
+      { pts: [[-0.15, 0.39, 0.72], [0.15, 0.39, 0.72], [0.22, 0.25, 0.62], [-0.22, 0.25, 0.62]] },
+      { pts: [[-0.125, 0.565, 0.44], [0.125, 0.565, 0.44], [0.19, 0.41, 0.36], [-0.19, 0.41, 0.36]] },
+    ];
+    const fairing = new ctors.Mesh(makeLoftGeo(ctors, fairingRings, true, true), bodyMat);
+    fairing.castShadow = true;
+    aeroGroup.add(fairing);
+
+    // Subtle dark cockpit pedal cowl behind fairing
+    const cowl = new ctors.Mesh(makeBoxGeoCustom(ctors, 0.34, 0.18, 0.24, 0, 0.17, 0.62), bodyDarkMat);
+    aeroGroup.add(cowl);
+
+    // 3c. Chunky sculpted side pods (left & right with beveled upper shoulder & layered racing stripes!)
+    for (const side of [-1, 1]) {
+      const ix = side * 0.33;
+      const ox = side * 0.61;
+      const bx = side * 0.55;
+      const podRings = [
+        { pts: [[ix, 0.08, -0.44], [ox * 0.94, 0.08, -0.44], [bx, 0.26, -0.40], [ix, 0.25, -0.40]] },
+        { pts: [[ix, 0.08, 0.02], [ox, 0.08, 0.02], [bx, 0.285, 0.04], [ix, 0.26, 0.04]] },
+        { pts: [[ix, 0.09, 0.42], [ox * 0.95, 0.09, 0.40], [bx * 0.92, 0.27, 0.36], [ix, 0.24, 0.34]] },
+        { pts: [[ix, 0.11, 0.50], [ox * 0.88, 0.11, 0.47], [bx * 0.86, 0.21, 0.45], [ix, 0.20, 0.44]] },
+      ];
+      const pod = new ctors.Mesh(makeLoftGeo(ctors, podRings, true, true), bodyMat);
+      pod.castShadow = true;
+      aeroGroup.add(pod);
+
+      // Dark front intake recess inside each side pod
+      const intake = new ctors.Mesh(makeBoxGeoCustom(ctors, 0.17, 0.10, 0.03, side * 0.45, 0.165, 0.475), bodyDarkMat);
+      aeroGroup.add(intake);
+    }
+
+    // 3d. Black tubular rear nerf bar / bumper cage wrapping tightly behind both rear tires!
+    const rearCagePts = [
+      [-0.68, 0.18, -0.78],
+      [-0.68, 0.18, -0.98],
+      [-0.56, 0.20, -1.03],
+      [0.56, 0.20, -1.03],
+      [0.68, 0.18, -0.98],
+      [0.68, 0.18, -0.78],
+    ];
+    const rearCage = new ctors.Mesh(makeTubeSegmentsGeo(ctors, rearCagePts, 0.015, 8), cageBlackMat);
+    rearCage.castShadow = true;
+    aeroGroup.add(rearCage);
+
+    const rearCageTopPts = [
+      [-0.60, 0.29, -0.82],
+      [-0.60, 0.29, -0.98],
+      [-0.48, 0.30, -1.02],
+      [0.48, 0.30, -1.02],
+      [0.60, 0.29, -0.98],
+      [0.60, 0.29, -0.82],
+    ];
+    aeroGroup.add(new ctors.Mesh(makeTubeSegmentsGeo(ctors, rearCageTopPts, 0.012, 8), cageBlackMat));
+
+    // Vertical rear cage struts
+    for (const sx of [-0.56, -0.22, 0.22, 0.56]) {
+      aeroGroup.add(new ctors.Mesh(makeTubeSegmentsGeo(ctors, [[sx, 0.18, -1.01], [sx, 0.295, -1.01]], 0.011, 6), cageBlackMat));
+    }
+
+    // 3e. Detailed finned rear engine block (right side behind seat, matching reference image!)
+    const engBase = new ctors.Mesh(makeBoxGeoCustom(ctors, 0.22, 0.20, 0.30, 0.33, 0.23, -0.34), engineBlockMat);
+    engBase.castShadow = true;
+    aeroGroup.add(engBase);
+
+    // 9 crisp metallic silver-grey cooling fins across top cylinder head
+    for (let f = 0; f < 9; f++) {
+      const zOff = -0.45 + f * 0.028;
+      const fin = new ctors.Mesh(makeBoxGeoCustom(ctors, 0.24, 0.085, 0.014, 0.33, 0.37, zOff), engineFinMat);
+      fin.castShadow = true;
+      aeroGroup.add(fin);
+    }
+    // Engine top bevel cap + blue coolant hose detail
+    const engCap = new ctors.Mesh(makeBoxGeoCustom(ctors, 0.19, 0.03, 0.25, 0.33, 0.418, -0.34), engineBlockMat);
+    aeroGroup.add(engCap);
+    const hoseMat = new ctors.StdMat({ color: 0x1d4ed8, roughness: 0.45, metalness: 0.2, side: 2 });
+    aeroGroup.add(new ctors.Mesh(makeTubeSegmentsGeo(ctors, [[0.24, 0.22, -0.20], [0.28, 0.30, -0.14], [0.28, 0.36, -0.24]], 0.012, 6), hoseMat));
+
+    // 3f. Contoured white bucket racing seat backrest cradling the driver
+    const seatBack = new ctors.Mesh(makeBoxGeoCustom(ctors, 0.36, 0.38, 0.035, 0, 0, 0), seatBackMat);
+    seatBack.position.set(0, 0.36, -0.36);
+    seatBack.rotation.x = -0.28;
+    seatBack.castShadow = true;
+    aeroGroup.add(seatBack);
+
+    tilt.add(aeroGroup);
+
+    // 4. UPGRADE DRIVER SUIT (white chest panel, yellow/accent stripes, sponsor patches) & AERO HELMET
+    const suitTex = new ctors.CanvasTexture(createRacingSuitCanvas(primaryRgb, accentRgb));
+    applySmoothTexSettings(suitTex, maxAniso, true, 1, 1);
+
+    tilt.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      const m = obj.material;
+      // Driver racing suit material (sheen fabric in E2 has roughness ~0.92 and sheen > 0)
+      if (m.isMeshPhysicalMaterial && typeof m.sheen === 'number' && m.sheen > 0.2) {
+        m.color.setHex(0xffffff);
+        m.map = suitTex;
+        m.roughness = 0.72;
+        m.metalness = 0.04;
+        m.sheen = 0.28;
+        m.needsUpdate = true;
+      }
+      // Driver gloves (hands spheres near steering wheel) -> crisp white/light-grey racing gloves
+      if (m.isMeshStandardMaterial && obj.geometry?.type === 'SphereGeometry' && obj.position.y < 0.30 && obj.position.z > 0.0) {
+        m.color.setHex(0xd8dde4);
+        m.roughness = 0.68;
+        m.needsUpdate = true;
+      }
+    });
+
+    // Upgrade aerodynamic helmet inside driverHeadGroup
+    if (visual.driverHeadGroup) {
+      const helmetTex = new ctors.CanvasTexture(createAeroHelmetCanvas(primaryRgb, accentRgb));
+      applySmoothTexSettings(helmetTex, maxAniso, true, 1, 1);
+      const helmetMat = new ctors.PhysMat({
+        color: 0xffffff,
+        map: helmetTex,
+        metalness: 0.24,
+        roughness: 0.14,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.05,
+        envMapIntensity: 1.65,
+      });
+      const visorMat = new ctors.PhysMat({
+        color: 0x0b0e14,
+        metalness: 0.85,
+        roughness: 0.06,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.03,
+        envMapIntensity: 2.0,
+        side: 2,
+      });
+      for (const ch of visual.driverHeadGroup.children) {
+        if (!ch.isMesh) continue;
+        if (ch.material?.map) {
+          ch.material = helmetMat;
+        } else if (ch.material?.iridescence) {
+          ch.material = visorMat;
+        } else if (ch.position.y < -0.02) {
+          ch.material = helmetMat;
+        }
+      }
+    }
+  }
+
+  function upgradeAllKartsVisuals(eng) {
+    if (!eng?.scene || !Array.isArray(eng?.karts)) return;
+    const ctors = getThreeCtors(eng);
+    if (!ctors) return;
+    for (let i = 0; i < eng.karts.length; i++) {
+      try {
+        upgradeSingleKart(eng, eng.karts[i], ctors);
+      } catch (err) {
+        console.warn('Kart upgrade skipped:', err?.message || err);
+      }
+    }
+  }
+
   function calibrateTexturesAndMaterials(eng) {
     if (!eng?.scene || !eng?.renderer) return;
+    upgradeAsphaltTextures(eng);
+
     const maxAniso = Math.min(eng.renderer.capabilities?.getMaxAnisotropy?.() || 4, 16);
     const texSlots = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'bumpMap', 'emissiveMap'];
     const visitedMats = new Set();
@@ -3784,41 +6300,56 @@
         if (!m || visitedMats.has(m)) continue;
         visitedMats.add(m);
 
-        // Max anisotropic filtering on every texture for crystal-sharp distant asphalt & kerbs
+        // Max anisotropic filtering + smooth trilinear mipmaps on every texture
         for (const slot of texSlots) {
           const tex = m[slot];
-          if (tex && typeof tex.anisotropy === 'number' && tex.anisotropy < maxAniso) {
+          if (!tex) continue;
+          if (typeof tex.anisotropy === 'number' && tex.anisotropy < maxAniso) {
             tex.anisotropy = maxAniso;
+            tex.needsUpdate = true;
+          }
+          if (tex.minFilter !== 1008 && tex.generateMipmaps !== false) {
+            tex.minFilter = 1008; // LinearMipmapLinearFilter
+            tex.magFilter = 1006; // LinearFilter
             tex.needsUpdate = true;
           }
         }
 
-        // PBR material contrast tuning (only on standard/physical materials)
         if (!m.isMeshStandardMaterial && !m.isMeshPhysicalMaterial) continue;
+        const isAsphalt = m.map && eng.textures?.asphaltMap && m.map === eng.textures.asphaltMap;
         const metal = typeof m.metalness === 'number' ? m.metalness : 0;
         const rough = typeof m.roughness === 'number' ? m.roughness : 0.5;
         let dirty = false;
 
-        if (metal >= 0.65) {
+        if (isAsphalt) {
+          // Real motorsport tarmac: soft subtle normal relief (NEVER harsh pixelated noise!)
+          m.roughness = 0.90;
+          m.metalness = 0.04;
+          m.envMapIntensity = 0.92;
+          if (m.normalScale && typeof m.normalScale.set === 'function') {
+            m.normalScale.set(0.55, 0.55);
+          }
+          dirty = true;
+        } else if (metal >= 0.65) {
           // Polished metals: exhausts, rims, chassis tubing, axles
-          m.envMapIntensity = Math.max(m.envMapIntensity || 1, 1.95);
-          if (rough > 0.28) { m.roughness = 0.24; dirty = true; }
+          m.envMapIntensity = Math.max(m.envMapIntensity || 1, 1.85);
+          if (rough > 0.32) { m.roughness = 0.26; dirty = true; }
         } else if (m.isMeshPhysicalMaterial || (metal >= 0.08 && rough <= 0.42)) {
           // Glossy painted fiberglass bodywork & racing helmets
-          m.envMapIntensity = Math.max(m.envMapIntensity || 1, 1.72);
+          m.envMapIntensity = Math.max(m.envMapIntensity || 1, 1.62);
           if (m.isMeshPhysicalMaterial) {
-            m.clearcoat = 1.0;
-            m.clearcoatRoughness = Math.min(m.clearcoatRoughness ?? 0.08, 0.09);
+            m.clearcoat = 0.96;
+            m.clearcoatRoughness = Math.min(m.clearcoatRoughness ?? 0.08, 0.08);
           }
           dirty = true;
         } else if (rough >= 0.80) {
           // Matte rubber tires, gravel, grass — kill plastic shine so glossy kart pops
-          m.envMapIntensity = Math.min(m.envMapIntensity || 1, 0.36);
+          m.envMapIntensity = Math.min(m.envMapIntensity || 1, 0.32);
         } else if (m.normalMap || m.bumpMap) {
-          // Track asphalt & painted kerbs: subtle sky reflection + deeper surface relief
-          m.envMapIntensity = Math.max(m.envMapIntensity || 1, 1.18);
+          // Kerbs & barriers: clean moderate relief
+          m.envMapIntensity = Math.max(m.envMapIntensity || 1, 1.08);
           if (m.normalScale && typeof m.normalScale.set === 'function' && !m.userData?.__apexNormBoosted) {
-            m.normalScale.set(Math.min(m.normalScale.x * 1.18, 1.65), Math.min(m.normalScale.y * 1.18, 1.65));
+            m.normalScale.set(Math.min(m.normalScale.x * 0.85, 1.1), Math.min(m.normalScale.y * 0.85, 1.1));
             m.userData = m.userData || {};
             m.userData.__apexNormBoosted = true;
           }
@@ -3859,45 +6390,45 @@
       eng.sunLight.shadow.radius = 1.8;
     }
 
-    // High-contrast cinematic lighting & cleaner atmospheric depth per preset
+    // Crisp balanced lighting (prevents crushing dark asphalt grain into harsh pixelation)
     if (preset === 'day') {
-      eng.sunLight?.color?.set?.('#fff2d4');
-      if (eng.sunLight) eng.sunLight.intensity = 3.35;
-      eng.hemiLight?.color?.set?.('#7ec0ff');
-      eng.hemiLight?.groundColor?.set?.('#3a4630');
-      if (eng.hemiLight) eng.hemiLight.intensity = 0.54;
+      eng.sunLight?.color?.set?.('#fff2d6');
+      if (eng.sunLight) eng.sunLight.intensity = 3.2;
+      eng.hemiLight?.color?.set?.('#82c2ff');
+      eng.hemiLight?.groundColor?.set?.('#3e4a34');
+      if (eng.hemiLight) eng.hemiLight.intensity = 0.62;
       eng.rimLight?.color?.set?.('#93c5fd');
       if (eng.rimLight) eng.rimLight.intensity = 0.72;
       if (eng.scene.fog && typeof eng.scene.fog.density === 'number') {
-        eng.scene.fog.density = 0.00095;
+        eng.scene.fog.density = 0.0009;
         eng.scene.fog.color?.set?.('#aacae8');
       }
-      r.toneMappingExposure = 1.12;
-      if (r.domElement) r.domElement.style.filter = 'contrast(1.10) saturate(1.14) brightness(1.01)';
+      r.toneMappingExposure = 1.10;
+      if (r.domElement) r.domElement.style.filter = 'contrast(1.06) saturate(1.10) brightness(1.02)';
     } else if (preset === 'sunset') {
       eng.sunLight?.color?.set?.('#ffaf61');
-      if (eng.sunLight) eng.sunLight.intensity = 3.25;
-      eng.hemiLight?.color?.set?.('#7483bf');
-      eng.hemiLight?.groundColor?.set?.('#2f221d');
-      if (eng.hemiLight) eng.hemiLight.intensity = 0.45;
+      if (eng.sunLight) eng.sunLight.intensity = 3.1;
+      eng.hemiLight?.color?.set?.('#7887c4');
+      eng.hemiLight?.groundColor?.set?.('#32241f');
+      if (eng.hemiLight) eng.hemiLight.intensity = 0.52;
       eng.rimLight?.color?.set?.('#fda4af');
       if (eng.rimLight) eng.rimLight.intensity = 0.78;
       if (eng.scene.fog && typeof eng.scene.fog.density === 'number') {
-        eng.scene.fog.density = 0.0012;
+        eng.scene.fog.density = 0.00115;
       }
-      r.toneMappingExposure = 1.14;
-      if (r.domElement) r.domElement.style.filter = 'contrast(1.12) saturate(1.18) brightness(1.02)';
+      r.toneMappingExposure = 1.12;
+      if (r.domElement) r.domElement.style.filter = 'contrast(1.07) saturate(1.12) brightness(1.02)';
     } else {
       eng.sunLight?.color?.set?.('#dbeafe');
       if (eng.sunLight) eng.sunLight.intensity = 2.25;
-      if (eng.hemiLight) eng.hemiLight.intensity = 0.40;
+      if (eng.hemiLight) eng.hemiLight.intensity = 0.44;
       eng.rimLight?.color?.set?.('#60a5fa');
       if (eng.rimLight) eng.rimLight.intensity = 0.88;
       if (eng.scene.fog && typeof eng.scene.fog.density === 'number') {
-        eng.scene.fog.density = 0.0016;
+        eng.scene.fog.density = 0.0015;
       }
-      r.toneMappingExposure = 1.22;
-      if (r.domElement) r.domElement.style.filter = 'contrast(1.16) saturate(1.10) brightness(1.06)';
+      r.toneMappingExposure = 1.20;
+      if (r.domElement) r.domElement.style.filter = 'contrast(1.10) saturate(1.08) brightness(1.06)';
     }
   }
 
@@ -3915,6 +6446,7 @@
       try {
         applyProLightingGrade(eng);
         calibrateTexturesAndMaterials(eng);
+        upgradeAllKartsVisuals(eng);
 
         if (typeof eng.applyLightingPreset === 'function') {
           const origApply = eng.applyLightingPreset.bind(eng);
@@ -3923,6 +6455,7 @@
             try {
               applyProLightingGrade(eng);
               calibrateTexturesAndMaterials(eng);
+              upgradeAllKartsVisuals(eng);
             } catch {}
             return out;
           };
@@ -3935,8 +6468,35 @@
             try {
               calibrateTexturesAndMaterials(eng);
               applyProLightingGrade(eng);
+              upgradeAllKartsVisuals(eng);
             } catch {}
             return out;
+          };
+        }
+
+        if (typeof eng.syncOnlinePlayers === 'function') {
+          const origSync = eng.syncOnlinePlayers.bind(eng);
+          eng.syncOnlinePlayers = (players) => {
+            const out = origSync(players);
+            try {
+              upgradeAllKartsVisuals(eng);
+            } catch {}
+            return out;
+          };
+        }
+
+        if (typeof eng.onRaceFinished === 'function' && !eng.__apexCareerHooked) {
+          eng.__apexCareerHooked = true;
+          const origFinished = eng.onRaceFinished.bind(eng);
+          eng.onRaceFinished = (payload) => {
+            try {
+              if (state.activeCareerSession && state.activeCareerSession.stage === 'race') {
+                handleCareerRaceFinished(payload);
+              }
+            } catch (err) {
+              console.warn('Career finish handler skipped:', err?.message || err);
+            }
+            return origFinished(payload);
           };
         }
       } catch (err) {
@@ -3950,15 +6510,23 @@
     const d = evt?.detail || {};
     state.googleReady = Boolean(d.ready);
     state.googleAvailable = d.available !== false;
-    state.googleUser = d.user || null;
+    state.googleUser = d.user
+      ? {
+          ...d.user,
+          displayName: typeof d.user.displayName === 'string' ? d.user.displayName.trim() : '',
+          email: typeof d.user.email === 'string' ? d.user.email.trim() : '',
+          photoURL: typeof d.user.photoURL === 'string' ? d.user.photoURL.trim() : '',
+        }
+      : null;
     state.googleProfile = d.profile || null;
     state.googleCircuitRecords = d.circuitRecords || {};
     state.googleHistory = d.history || [];
 
     if (state.googleUser && state.googleProfile) {
-      const emailPrefix = String(state.googleUser.email || '').split('@')[0] || '';
+      const emailPrefix = state.googleUser.email ? state.googleUser.email.split('@')[0] : '';
+      const profName = typeof state.googleProfile.displayName === 'string' ? state.googleProfile.displayName.trim() : '';
       const mergedName = String(
-        state.googleProfile.displayName ||
+        profName ||
           state.googleUser.displayName ||
           emailPrefix ||
           state.pilotName ||
@@ -4000,11 +6568,14 @@
     injectStyles();
     buildLandscapeGate();
     buildHomeScreen();
+    ensureCareer();
     buildTopBar();
     buildDriveHud();
+    buildCareerPracticeBar();
     buildCineVignette();
     buildPitRadioBanner();
     buildOnlineMicButton();
+    installStoryTabInterceptor();
     startPhaseLoop();
     loadPilotRecords(state.pilotName);
     loadCustomTracks();
