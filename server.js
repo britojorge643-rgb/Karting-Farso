@@ -423,8 +423,9 @@ const staticFiles = new Map([
 app.get('/', (_req, res) => {
   let html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
   const pwa = '<link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0b0f1a"><script>if ("serviceWorker" in navigator) { navigator.serviceWorker.register("/sw.js"); }</script>';
-  if (!html.includes('rel="manifest"')) {
-    html = html.replace('</head>', pwa + '</head>');
+    html = html.replace(/<head[^>]*>/i, (m) => m + pwa);
+  if (!html.includes('manifest.json')) {
+    html = pwa + html;
   }
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.send(html);
