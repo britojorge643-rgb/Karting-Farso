@@ -1,0 +1,8 @@
+{
+  "name": "Apex Karting 3D — Simulador Realista de Karting",
+  "description": "Simulador realista de karting en 3D con físicas de chasis 125cc KZ2, circuitos internacionales FIA, telemetría en vivo y carreras contra pilotos IA.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

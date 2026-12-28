@@ -1,0 +1,2745 @@
+(() => {
+  'use strict';
+
+  const STORAGE_PILOT = 'nombrePiloto';
+  const STORAGE_CTRL = 'apexControlMode';
+  const STORAGE_RECORDS = 'apexPilotRecords';
+  const STORAGE_CREATOR_TOKEN = 'apexCreatorToken';
+
+  const state = {
+    pilotName: (localStorage.getItem(STORAGE_PILOT) || '').trim() || 'Piloto',
+    controlMode: localStorage.getItem(STORAGE_CTRL) || 'arrows', // 'arrows' | 'wheel' | 'tilt'
+    records: safeReadJson(STORAGE_RECORDS, { name: 'Piloto', races: 0, wins: 0, bestLapMs: null, bestByCircuit: {} }),
+    customTracks: [],
+    creatorToken: sessionStorage.getItem(STORAGE_CREATOR_TOKEN) || '',
+    creatorEmail: '',
+    tiltZero: null,
+    tiltSteer: 0,
+    tiltActive: false,
+    wheelAngle: 0,
+    wheelPointerId: null,
+    ws: null,
+    wsId: null,
+    onlineRoom: null,
+    onlineRoomsList: [],
+    onlineStatus: 'offline', // 'offline' | 'connecting' | 'connected'
+    onlineMode: 'practice',
+    onlineCircuit: 'km42',
+    onlineRoomCode: 'PUBLICA',
+    openModal: null, // null | 'creator' | 'online' | 'customTracks' | 'history'
+    hudMsg: '',
+    hudMsgTimer: null,
+    googleUser: null,
+    googleProfile: null,
+    googleCircuitRecords: {},
+    googleHistory: [],
+    googleReady: false,
+    googleAvailable: true,
+    googleBusy: false,
+    voiceActive: false,
+    voiceMuted: false,
+    voiceStream: null,
+    voicePeers: new Map(),
+    voiceAudioEls: new Map(),
+    radioLastAt: 0,
+    radioNextIntervalMs: 26000,
+    radioLastLine: '',
+    radioPrevPhase: '',
+    radioPrevPos: 0,
+    radioPrevLap: 1,
+    radioPrevBest: 0,
+    radioFinalLapSpoken: false,
+    radioOffTrackSince: 0,
+    radioHideTimer: null,
+    radioAudioCtx: null,
+  };
+
+  function safeReadJson(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function fmtTime(ms) {
+    if (!Number.isFinite(ms) || ms <= 0) return '--:--.---';
+    const min = Math.floor(ms / 60000);
+    const sec = Math.floor((ms % 60000) / 1000);
+    const milli = Math.floor(ms % 1000);
+    return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(milli).padStart(3, '0')}`;
+  }
+
+  function showToast(msg) {
+    state.hudMsg = msg;
+    let el = document.getElementById('apex-toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'apex-toast';
+      el.className = 'apex-toast';
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(state.hudMsgTimer);
+    state.hudMsgTimer = setTimeout(() => el.classList.remove('show'), 2800);
+  }
+
+  function getEngine() {
+    return window.__APEX_ENGINE__ || null;
+  }
+
+  function getAllTracks() {
+    if (window.__APEX_TRACK_API__?.getTracks) {
+      return window.__APEX_TRACK_API__.getTracks();
+    }
+    return [
+      { id: 'valencia', shortName: 'Valencia FIA', name: 'Circuito Internacional Valencia' },
+      { id: 'monza', shortName: 'Monza Kart', name: 'Autódromo Karting Monza' },
+      { id: 'monaco', shortName: 'Mónaco F1', name: 'Circuito de Mónaco' },
+      { id: 'silverstone', shortName: 'Silverstone F1', name: 'Silverstone Grand Prix' },
+      { id: 'spa', shortName: 'Spa F1', name: 'Spa-Francorchamps' },
+      { id: 'km42', shortName: 'KM42', name: 'KM42' },
+    ];
+  }
+
+  function syncPilotToEngine(name) {
+    const clean = (name || '').trim().slice(0, 18) || 'Piloto';
+    state.pilotName = clean;
+    window.nombrePiloto = clean;
+    localStorage.setItem(STORAGE_PILOT, clean);
+    const eng = getEngine();
+    if (eng) {
+      eng.pilotName = clean;
+    }
+    try {
+      const chip = document.getElementById('chip-usuario');
+      if (chip) chip.textContent = clean;
+    } catch {}
+    refreshTopBar();
+  }
+
+  function setControlMode(mode) {
+    if (!['arrows', 'wheel', 'tilt'].includes(mode)) return;
+    state.controlMode = mode;
+    localStorage.setItem(STORAGE_CTRL, mode);
+    const eng = getEngine();
+    if (eng && eng.touchControls) {
+      eng.touchControls.left = false;
+      eng.touchControls.right = false;
+      eng.touchControls.steerAnalog = 0;
+    }
+    if (mode === 'tilt') {
+      enableTilt();
+    } else {
+      state.tiltActive = false;
+      state.tiltSteer = 0;
+    }
+    renderDriveHud();
+    refreshTopBar();
+    updateHomeModeButtons();
+  }
+
+  // Gyroscope tilt support (handles iOS 13+ permission request + landscape/portrait)
+  function onDeviceOrientation(e) {
+    if (state.controlMode !== 'tilt') return;
+    const isLandscape = window.innerWidth >= window.innerHeight;
+    let raw = isLandscape ? (e.beta ?? 0) : (e.gamma ?? 0);
+    if (!Number.isFinite(raw)) return;
+    // Flip sign if rotated 270 deg in landscape
+    const orientAngle = (screen.orientation?.angle ?? window.orientation ?? 0);
+    if (isLandscape && (orientAngle === 270 || orientAngle === -90)) {
+      raw = -raw;
+    }
+    if (state.tiltZero === null) state.tiltZero = raw;
+    const diff = raw - state.tiltZero;
+    const dead = 3.0;
+    let val = 0;
+    if (Math.abs(diff) > dead) {
+      val = (diff - Math.sign(diff) * dead) / 22.0;
+    }
+    val = Math.max(-1, Math.min(1, val));
+    // Smooth low-pass filter
+    state.tiltSteer = state.tiltSteer * 0.72 + val * 0.28;
+    const eng = getEngine();
+    if (eng && eng.touchControls) {
+      eng.touchControls.steerAnalog = state.tiltSteer;
+      eng.touchControls.left = state.tiltSteer < -0.25;
+      eng.touchControls.right = state.tiltSteer > 0.25;
+    }
+    const dot = document.getElementById('apex-tilt-dot');
+    if (dot) {
+      dot.style.transform = `translateX(${(state.tiltSteer * 44).toFixed(1)}px)`;
+    }
+  }
+
+  let orientationBound = false;
+  async function enableTilt() {
+    try {
+      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        const res = await DeviceOrientationEvent.requestPermission();
+        if (res !== 'granted') {
+          showToast('Permiso de giroscopio denegado. Usa Flechas o Volante.');
+          return;
+        }
+      }
+      if (!orientationBound) {
+        window.addEventListener('deviceorientation', onDeviceOrientation, true);
+        orientationBound = true;
+      }
+      state.tiltZero = null;
+      state.tiltActive = true;
+      showToast('Giroscopio activo. Gira el celular para doblar.');
+    } catch {
+      showToast('Giroscopio no disponible en este dispositivo.');
+    }
+  }
+
+  // Styles matching Apex Karting 3D palette
+  function injectStyles() {
+    if (document.getElementById('apex-enh-styles')) return;
+    const style = document.createElement('style');
+    style.id = 'apex-enh-styles';
+    style.textContent = `
+      .apex-font-display { font-family: "Chakra Petch", sans-serif; }
+      .apex-font-mono { font-family: "JetBrains Mono", monospace; }
+      .apex-font-sans { font-family: "Plus Jakarta Sans", system-ui, sans-serif; }
+
+      #pantalla-usuario {
+        background: radial-gradient(circle at 50% 18%, rgba(220,38,38,0.22), transparent 52%),
+                    radial-gradient(circle at 80% 85%, rgba(250,204,21,0.10), transparent 45%),
+                    linear-gradient(180deg, #070a10 0%, #0b0e14 55%, #05070c 100%) !important;
+        justify-content: center !important;
+        padding: 18px !important;
+        overflow-y: auto !important;
+      }
+      #pantalla-usuario::before, #pantalla-usuario::after { display: none !important; }
+
+      .apex-home-card {
+        width: min(560px, 95vw);
+        background: rgba(14, 18, 27, 0.94);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 20px;
+        padding: 22px 24px;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+        color: #f1f5f9;
+        backdrop-filter: blur(12px);
+      }
+      .apex-home-title {
+        font-family: "Chakra Petch", sans-serif;
+        font-size: clamp(28px, 6vw, 42px);
+        font-weight: 700;
+        font-style: italic;
+        letter-spacing: 0.03em;
+        line-height: 1.05;
+        text-transform: uppercase;
+        background: linear-gradient(90deg, #ffffff 0%, #f8fafc 55%, #facc15 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+      .apex-stats-row {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+        margin: 12px 0 14px;
+      }
+      .apex-stat-box {
+        background: rgba(255,255,255,0.04);
+        border: 1px solid rgba(255,255,255,0.08);
+        border-radius: 10px;
+        padding: 8px 10px;
+        text-align: center;
+      }
+      .apex-stat-lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; }
+      .apex-stat-val { font-family: "JetBrains Mono", monospace; font-size: 14px; font-weight: 700; color: #f8fafc; margin-top: 2px; }
+      .apex-mode-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+        margin-top: 8px;
+      }
+      .apex-mode-btn {
+        background: #141a26;
+        border: 1px solid rgba(255,255,255,0.12);
+        border-radius: 12px;
+        padding: 10px 6px;
+        color: #cbd5e1;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: all 0.15s ease;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+      }
+      .apex-mode-btn:hover { border-color: rgba(255,255,255,0.3); color: #fff; }
+      .apex-mode-btn.active {
+        background: linear-gradient(180deg, rgba(220,38,38,0.28), rgba(185,28,28,0.45));
+        border-color: #facc15;
+        color: #ffffff;
+        box-shadow: 0 0 18px rgba(220,38,38,0.3);
+      }
+      .apex-btn {
+        border: 1px solid rgba(255,255,255,0.14);
+        border-radius: 12px;
+        padding: 10px 14px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: all 0.15s ease;
+        color: #f8fafc;
+        background: #1a2232;
+        font-family: "Chakra Petch", sans-serif;
+        letter-spacing: 0.04em;
+      }
+      .apex-btn:hover { filter: brightness(1.12); }
+      .apex-btn-primary {
+        background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%);
+        border-color: #f87171;
+        color: #fff;
+        box-shadow: 0 8px 24px rgba(220,38,38,0.38);
+      }
+      .apex-btn-green {
+        background: linear-gradient(135deg, #16a34a 0%, #15803d 100%);
+        border-color: #4ade80;
+        color: #fff;
+      }
+      .apex-btn-amber {
+        background: linear-gradient(135deg, #ca8a04 0%, #a16207 100%);
+        border-color: #facc15;
+        color: #fff;
+      }
+      .apex-input {
+        width: 100%;
+        padding: 11px 14px;
+        border-radius: 11px;
+        border: 1px solid rgba(255,255,255,0.16);
+        background: #0d121d;
+        color: #f8fafc;
+        font-size: 15px;
+        box-sizing: border-box;
+        outline: none;
+      }
+      .apex-input:focus { border-color: #facc15; }
+
+      /* Compact top-right utility strip — kept hidden so extra options only appear on the home screen */
+      #apex-topbar {
+        display: none !important;
+      }
+      .apex-chip-btn {
+        background: rgba(11,14,20,0.88);
+        border: 1px solid rgba(255,255,255,0.18);
+        color: #f1f5f9;
+        border-radius: 9px;
+        padding: 6px 10px;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+        backdrop-filter: blur(8px);
+        font-family: "Chakra Petch", sans-serif;
+        letter-spacing: 0.04em;
+      }
+      .apex-chip-btn:hover { border-color: #facc15; color: #fff; }
+      .apex-chip-btn.accent { background: rgba(220,38,38,0.86); border-color: rgba(250,204,21,0.6); }
+      .apex-chip-btn.online { background: rgba(22,163,74,0.86); border-color: #4ade80; }
+
+      /* Mandatory horizontal / landscape orientation gate */
+      #apex-landscape-gate {
+        position: fixed;
+        inset: 0;
+        z-index: 1000000;
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        padding: 28px;
+        text-align: center;
+        color: #f8fafc;
+        background: radial-gradient(circle at 50% 25%, rgba(220,38,38,0.28), transparent 55%),
+                    linear-gradient(180deg, #070a10 0%, #0b0e14 60%, #05070c 100%);
+        font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+      }
+      #apex-landscape-gate.open { display: flex; }
+      .apex-rotate-icon {
+        width: 92px;
+        height: 92px;
+        border-radius: 22px;
+        background: rgba(220,38,38,0.14);
+        border: 2px solid rgba(250,204,21,0.65);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 18px 48px rgba(0,0,0,0.55);
+      }
+      .apex-rotate-svg {
+        width: 54px;
+        height: 54px;
+        animation: apexRotatePhone 2.2s ease-in-out infinite;
+      }
+      @keyframes apexRotatePhone {
+        0%, 20% { transform: rotate(0deg); }
+        55%, 80% { transform: rotate(-90deg); }
+        100% { transform: rotate(0deg); }
+      }
+
+      /* Online Race Floating Voice Chat Mic Toggle */
+      #apex-online-mic-btn {
+        position: fixed;
+        bottom: 18px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 9550;
+        display: none;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 14px;
+        border-radius: 999px;
+        border: 1px solid rgba(255,255,255,0.22);
+        background: rgba(11, 14, 20, 0.88);
+        color: #f1f5f9;
+        font-family: "Chakra Petch", sans-serif;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        cursor: pointer;
+        box-shadow: 0 8px 22px rgba(0,0,0,0.5);
+        backdrop-filter: blur(8px);
+        touch-action: manipulation;
+      }
+      #apex-online-mic-btn.visible { display: inline-flex; }
+      #apex-online-mic-btn.active { background: rgba(22, 163, 74, 0.90); border-color: #86efac; color: #fff; }
+      #apex-online-mic-btn.muted { background: rgba(185, 28, 28, 0.88); border-color: #fca5a5; color: #fff; }
+      .apex-voice-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        background: rgba(15, 23, 42, 0.72);
+        border: 1px solid rgba(255,255,255,0.12);
+        border-radius: 10px;
+        padding: 8px 10px;
+        margin-bottom: 10px;
+      }
+      @media (max-height: 540px) and (orientation: landscape) {
+        #pantalla-usuario {
+          padding: 10px 14px !important;
+        }
+        .apex-home-card {
+          padding: 14px 18px;
+          width: min(680px, 96vw);
+        }
+        .apex-home-title {
+          font-size: clamp(22px, 4.2vw, 30px);
+        }
+        .apex-stats-row {
+          margin: 8px 0 8px;
+        }
+        .apex-stat-box {
+          padding: 5px 8px;
+        }
+        .apex-mode-btn {
+          padding: 7px 6px;
+        }
+      }
+
+      /* Dynamic racing controls overlay */
+      #apex-drive-hud {
+        position: fixed;
+        inset: auto 0 0 0;
+        z-index: 9400;
+        display: none;
+        align-items: flex-end;
+        justify-content: space-between;
+        padding: 14px 18px 18px;
+        pointer-events: none;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      #apex-drive-hud.visible { display: flex; }
+      .apex-ctrl-left, .apex-ctrl-right {
+        display: flex;
+        align-items: flex-end;
+        gap: 12px;
+        pointer-events: auto;
+        touch-action: none;
+      }
+      .apex-arrow-btn {
+        width: 74px;
+        height: 74px;
+        border-radius: 18px;
+        background: rgba(11,14,20,0.84);
+        border: 2px solid rgba(255,255,255,0.28);
+        color: #fff;
+        font-size: 32px;
+        font-weight: 800;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 8px 22px rgba(0,0,0,0.45);
+        touch-action: none;
+      }
+      .apex-arrow-btn.pressed { background: rgba(220,38,38,0.9); border-color: #facc15; }
+      .apex-pedal-btn {
+        width: 78px;
+        border-radius: 16px;
+        border: 2px solid rgba(255,255,255,0.26);
+        color: #fff;
+        font-family: "Chakra Petch", sans-serif;
+        font-weight: 700;
+        font-size: 13px;
+        letter-spacing: 0.08em;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 8px 22px rgba(0,0,0,0.5);
+        touch-action: none;
+      }
+      .apex-pedal-brake { height: 82px; background: rgba(185,28,28,0.86); border-color: #fca5a5; }
+      .apex-pedal-brake.pressed { background: #ef4444; transform: scale(0.96); }
+      .apex-pedal-gas { height: 108px; background: rgba(21,128,61,0.88); border-color: #86efac; }
+      .apex-pedal-gas.pressed { background: #22c55e; transform: scale(0.96); }
+
+      #apex-wheel {
+        width: 132px;
+        height: 132px;
+        border-radius: 50%;
+        touch-action: none;
+        cursor: grab;
+        filter: drop-shadow(0 8px 18px rgba(0,0,0,0.65));
+      }
+      .apex-tilt-box {
+        background: rgba(11,14,20,0.86);
+        border: 1px solid rgba(255,255,255,0.22);
+        border-radius: 14px;
+        padding: 10px 14px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        min-width: 132px;
+      }
+      .apex-tilt-track {
+        width: 106px;
+        height: 10px;
+        border-radius: 99px;
+        background: rgba(255,255,255,0.14);
+        position: relative;
+        overflow: hidden;
+      }
+      #apex-tilt-dot {
+        position: absolute;
+        left: calc(50% - 9px);
+        top: -2px;
+        width: 18px;
+        height: 14px;
+        border-radius: 99px;
+        background: #facc15;
+        transition: transform 0.04s linear;
+      }
+
+      /* Modals */
+      #apex-modal-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 100000;
+        background: rgba(5,7,12,0.84);
+        backdrop-filter: blur(8px);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 14px;
+        overflow-y: auto;
+      }
+      #apex-modal-backdrop.open { display: flex; }
+      .apex-modal {
+        width: min(860px, 96vw);
+        max-height: 92vh;
+        overflow-y: auto;
+        background: #0f141e;
+        border: 1px solid rgba(255,255,255,0.15);
+        border-radius: 18px;
+        padding: 18px 20px;
+        color: #f1f5f9;
+        box-shadow: 0 28px 80px rgba(0,0,0,0.75);
+      }
+      .apex-modal-hdr {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        border-bottom: 1px solid rgba(255,255,255,0.09);
+        padding-bottom: 10px;
+        margin-bottom: 14px;
+      }
+      .apex-tool-btn {
+        background: #172030;
+        border: 1px solid rgba(255,255,255,0.12);
+        color: #cbd5e1;
+        border-radius: 9px;
+        padding: 6px 10px;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .apex-tool-btn.active { background: #dc2626; border-color: #facc15; color: #fff; }
+      .apex-toast {
+        position: fixed;
+        bottom: 20px;
+        left: 50%;
+        transform: translateX(-50%) translateY(16px);
+        background: rgba(15,20,30,0.96);
+        border: 1px solid rgba(250,204,21,0.55);
+        color: #f8fafc;
+        padding: 9px 16px;
+        border-radius: 10px;
+        font-size: 13px;
+        font-weight: 600;
+        z-index: 999999;
+        opacity: 0;
+        pointer-events: none;
+        transition: all 0.2s ease;
+      }
+      .apex-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+      /* Google Account / Cloud Records UI */
+      .apex-google-box {
+        margin-top: 12px;
+        border-radius: 12px;
+        padding: 10px 12px;
+        background: rgba(255,255,255,0.04);
+        border: 1px solid rgba(255,255,255,0.12);
+      }
+      .apex-google-btn {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 9px;
+        padding: 10px 14px;
+        border-radius: 11px;
+        background: #ffffff;
+        color: #0f172a;
+        border: 1px solid #cbd5e1;
+        font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+        font-weight: 700;
+        font-size: 13px;
+        cursor: pointer;
+        transition: all 0.15s ease;
+        box-shadow: 0 4px 14px rgba(0,0,0,0.28);
+      }
+      .apex-google-btn:hover { background: #f8fafc; transform: translateY(-1px); }
+      .apex-google-btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
+      .apex-google-user {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .apex-avatar {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        object-fit: cover;
+        border: 2px solid #4ade80;
+        background: #1e293b;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 800;
+        font-size: 14px;
+        color: #fff;
+        flex-shrink: 0;
+      }
+      .apex-cloud-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: #4ade80;
+      }
+      .apex-chip-btn.google {
+        background: rgba(15,23,42,0.92);
+        border-color: rgba(74,222,128,0.65);
+        color: #bbf7d0;
+      }
+      .apex-hist-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        background: #141b28;
+        border: 1px solid rgba(255,255,255,0.08);
+        border-radius: 10px;
+        padding: 9px 12px;
+        margin-bottom: 6px;
+        font-size: 12px;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  // Records persistence
+  async function loadPilotRecords(name) {
+    try {
+      const res = await fetch(`/api/records?pilotName=${encodeURIComponent(name)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.pilot) {
+        state.records = data.pilot;
+        localStorage.setItem(STORAGE_RECORDS, JSON.stringify(data.pilot));
+        updateHomeStats();
+        refreshTopBar();
+      }
+    } catch {}
+  }
+
+  window.__APEX_SAVE_RECORD__ = async (payload) => {
+    const body = {
+      pilotName: payload.pilotName || state.pilotName,
+      circuitId: payload.circuitId || 'valencia',
+      lapMs: payload.lapMs,
+      position: payload.position || 0,
+      isRace: !!payload.isRace,
+    };
+
+    // Always persist to server JSON + localStorage for instant guest & leaderboard support
+    try {
+      const res = await fetch('/api/records', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.pilot && !state.googleUser) {
+          state.records = data.pilot;
+          localStorage.setItem(STORAGE_RECORDS, JSON.stringify(data.pilot));
+          updateHomeStats();
+          refreshTopBar();
+        }
+      }
+    } catch {}
+
+    // If signed in with Google, permanently persist to Firestore
+    const fb = window.__APEX_FIREBASE__;
+    if (fb && fb.getUser && fb.getUser()) {
+      try {
+        const eng = getEngine();
+        const mode = eng?.settings?.mode === 'timeTrial' || !body.isRace ? 'practice' : 'race';
+        const cloudPilot = await fb.saveRaceRecord({
+          circuitId: body.circuitId,
+          mode,
+          lapMs: body.lapMs,
+          position: body.position,
+          isRace: body.isRace,
+        });
+        if (cloudPilot) {
+          state.records = cloudPilot;
+          localStorage.setItem(STORAGE_RECORDS, JSON.stringify(cloudPilot));
+          updateHomeStats();
+          refreshTopBar();
+        }
+      } catch (err) {
+        console.warn('No se pudo guardar en Firestore:', err?.message || err);
+        showToast('Error al sincronizar el récord en la nube.');
+      }
+    }
+  };
+
+  // Custom tracks loader (including seeded tracks from exported HTML snapshot)
+  function applyCustomTracks(list) {
+    if (!Array.isArray(list)) return;
+    state.customTracks = list;
+    const api = window.__APEX_TRACK_API__;
+    if (api) {
+      for (const tr of list) {
+        api.upsertTrack(tr);
+      }
+    }
+    updateHomeCustomTracksButton();
+    refreshTopBar();
+  }
+
+  async function loadCustomTracks() {
+    if (window.__APEX_CUSTOM_TRACKS_SEED__ && Array.isArray(window.__APEX_CUSTOM_TRACKS_SEED__)) {
+      applyCustomTracks(window.__APEX_CUSTOM_TRACKS_SEED__);
+    }
+    try {
+      const res = await fetch('/api/tracks', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      applyCustomTracks(data.tracks || []);
+    } catch {}
+  }
+
+  // Upgrade #pantalla-usuario main welcome screen
+  function buildHomeScreen() {
+    const el = document.getElementById('pantalla-usuario');
+    if (!el) return;
+    el.style.display = 'flex';
+    el.innerHTML = `
+      <div class="apex-home-card apex-font-sans">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px">
+          <div>
+            <div style="font-size:11px;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;color:#f87171">Simulador Oficial de Karting</div>
+            <div class="apex-home-title">APEX KARTING 3D</div>
+          </div>
+          <div style="width:48px;height:48px;border-radius:14px;background:linear-gradient(135deg,#dc2626,#7f1d1d);border:1px solid #facc15;display:flex;align-items:center;justify-content:center;font-family:'Chakra Petch',sans-serif;font-weight:800;font-size:18px;color:#fff">AK</div>
+        </div>
+
+        <label for="apex-pilot-input" style="display:block;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#cbd5e1;margin-top:12px;margin-bottom:5px">Nombre del piloto</label>
+        <input id="apex-pilot-input" class="apex-input" maxlength="18" placeholder="Ej. Jorge Brito" value="${escapeHtml(state.pilotName)}" />
+
+        <div class="apex-stats-row">
+          <div class="apex-stat-box">
+            <div class="apex-stat-lbl">Carreras</div>
+            <div id="apex-stat-races" class="apex-stat-val">${state.records.races || 0}</div>
+          </div>
+          <div class="apex-stat-box">
+            <div class="apex-stat-lbl">Victorias</div>
+            <div id="apex-stat-wins" class="apex-stat-val">${state.records.wins || 0}</div>
+          </div>
+          <div class="apex-stat-box">
+            <div class="apex-stat-lbl">Mejor Vuelta</div>
+            <div id="apex-stat-best" class="apex-stat-val" style="color:#facc15">${fmtTime(state.records.bestLapMs)}</div>
+          </div>
+        </div>
+
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#cbd5e1">Modo de conducción</div>
+        <div class="apex-mode-grid">
+          <button type="button" class="apex-mode-btn" data-mode="arrows">
+            <span style="font-size:19px">← →</span>
+            <span>Flechas</span>
+          </button>
+          <button type="button" class="apex-mode-btn" data-mode="wheel">
+            <span style="font-size:19px">◎</span>
+            <span>Volante</span>
+          </button>
+          <button type="button" class="apex-mode-btn" data-mode="tilt">
+            <span style="font-size:19px">📱</span>
+            <span>Girar Celular</span>
+          </button>
+        </div>
+        <div style="font-size:11px;color:#94a3b8;margin-top:6px;text-align:center">En los 3 modos, los pedales <strong>FRENO / GAS</strong> se mantienen a la derecha.</div>
+
+        <div id="apex-google-slot" class="apex-google-box"></div>
+
+        <button id="apex-enter-btn" type="button" class="apex-btn apex-btn-primary" style="width:100%;margin-top:14px;padding:14px;font-size:17px">ENTRAR A LA PISTA</button>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
+          <button id="apex-home-online-btn" type="button" class="apex-btn apex-btn-green" style="font-size:13px;padding:10px">MODO ONLINE</button>
+          <button id="apex-home-creator-btn" type="button" class="apex-btn apex-btn-amber" style="font-size:13px;padding:10px">MODO CREADOR</button>
+        </div>
+        <button id="apex-home-custom-btn" type="button" class="apex-btn" style="display:none;width:100%;margin-top:8px;padding:9px;font-size:12px;background:#172030;border-color:rgba(255,255,255,0.16);color:#f8fafc">PISTAS CREADAS</button>
+      </div>
+    `;
+
+    updateHomeModeButtons();
+    updateHomeCustomTracksButton();
+    renderGoogleSlot();
+
+    const inp = document.getElementById('apex-pilot-input');
+    inp.addEventListener('change', () => {
+      syncPilotToEngine(inp.value);
+      if (!state.googleUser) loadPilotRecords(state.pilotName);
+    });
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') enterGame();
+    });
+
+    el.querySelectorAll('.apex-mode-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setControlMode(btn.getAttribute('data-mode')));
+    });
+
+    document.getElementById('apex-enter-btn').addEventListener('click', enterGame);
+    document.getElementById('apex-home-online-btn').addEventListener('click', () => {
+      syncPilotToEngine(inp.value);
+      openOnlineModal();
+    });
+    document.getElementById('apex-home-creator-btn').addEventListener('click', () => {
+      syncPilotToEngine(inp.value);
+      openCreatorModal();
+    });
+    document.getElementById('apex-home-custom-btn').addEventListener('click', () => {
+      syncPilotToEngine(inp.value);
+      openCustomTracksModal();
+    });
+  }
+
+  function updateHomeCustomTracksButton() {
+    const btn = document.getElementById('apex-home-custom-btn');
+    if (!btn) return;
+    if (state.customTracks.length > 0) {
+      btn.style.display = 'inline-flex';
+      btn.textContent = `PISTAS CREADAS (${state.customTracks.length})`;
+    } else {
+      btn.style.display = 'none';
+    }
+  }
+
+  const GOOGLE_G_SVG = `<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>`;
+
+  function renderGoogleSlot() {
+    const slot = document.getElementById('apex-google-slot');
+    if (!slot) return;
+
+    if (state.googleUser) {
+      const initial = (state.googleUser.displayName || state.googleUser.email || 'P').charAt(0).toUpperCase();
+      const avatarHtml = state.googleUser.photoURL && /^https?:\/\//i.test(state.googleUser.photoURL)
+        ? `<img class="apex-avatar" src="${escapeHtml(state.googleUser.photoURL)}" alt="" referrerpolicy="no-referrer" />`
+        : `<div class="apex-avatar">${escapeHtml(initial)}</div>`;
+      slot.innerHTML = `
+        <div class="apex-google-user">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0">
+            ${avatarHtml}
+            <div style="min-width:0">
+              <div class="apex-cloud-badge">● Guardado en la nube</div>
+              <div style="font-size:13px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(state.googleUser.displayName || state.pilotName)}</div>
+              <div style="font-size:11px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(state.googleUser.email || '')}</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0">
+            <button type="button" class="apex-tool-btn" id="apex-g-history" style="color:#4ade80;border-color:rgba(74,222,128,0.45)">Historial</button>
+            <button type="button" class="apex-tool-btn" id="apex-g-signout">Salir</button>
+          </div>
+        </div>
+      `;
+      slot.querySelector('#apex-g-history').onclick = openHistoryModal;
+      slot.querySelector('#apex-g-signout').onclick = handleGoogleSignOut;
+      return;
+    }
+
+    slot.innerHTML = `
+      <button type="button" class="apex-google-btn" id="apex-g-signin" ${state.googleBusy ? 'disabled' : ''}>
+        ${GOOGLE_G_SVG}
+        <span>${state.googleBusy ? 'Conectando con Google...' : 'Entrar con Google'}</span>
+      </button>
+      <div style="font-size:10.5px;color:#94a3b8;text-align:center;margin-top:6px">
+        ${state.googleAvailable ? 'Guarda tus carreras, victorias y mejores vueltas para siempre.' : 'Modo local activo (sin conexión con la nube).'}
+      </div>
+    `;
+    const btn = slot.querySelector('#apex-g-signin');
+    if (btn) btn.onclick = handleGoogleSignIn;
+  }
+
+  async function handleGoogleSignIn() {
+    const fb = window.__APEX_FIREBASE__;
+    if (!fb || !fb.isAvailable()) {
+      showToast('El acceso con Google no está disponible en este momento.');
+      return;
+    }
+    state.googleBusy = true;
+    renderGoogleSlot();
+    try {
+      await fb.signInWithGoogle(state.records);
+      showToast('Cuenta de Google vinculada. Tus récords se guardarán siempre.');
+    } catch (err) {
+      const msg = String(err?.message || '');
+      if (msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
+        showToast('Inicio de sesión cancelado.');
+      } else if (msg.includes('popup-blocked')) {
+        showToast('Tu navegador bloqueó la ventana de Google. Permite ventanas emergentes.');
+      } else {
+        showToast('No se pudo iniciar sesión con Google.');
+      }
+    } finally {
+      state.googleBusy = false;
+      renderGoogleSlot();
+    }
+  }
+
+  async function handleGoogleSignOut() {
+    const fb = window.__APEX_FIREBASE__;
+    if (!fb) return;
+    try {
+      await fb.signOutGoogle();
+      showToast('Sesión de Google cerrada.');
+    } catch {
+      showToast('No se pudo cerrar sesión.');
+    }
+  }
+
+  function updateHomeModeButtons() {
+    document.querySelectorAll('.apex-mode-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-mode') === state.controlMode);
+    });
+  }
+
+  function updateHomeStats() {
+    const r = document.getElementById('apex-stat-races');
+    const w = document.getElementById('apex-stat-wins');
+    const b = document.getElementById('apex-stat-best');
+    if (r) r.textContent = String(state.records.races || 0);
+    if (w) w.textContent = String(state.records.wins || 0);
+    if (b) b.textContent = fmtTime(state.records.bestLapMs);
+  }
+
+  function isPortrait() {
+    const orientType = screen.orientation?.type || '';
+    const active = document.activeElement;
+    const typing = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT');
+    if (typing && orientType.startsWith('landscape')) return false;
+    return window.innerHeight > window.innerWidth;
+  }
+
+  function buildLandscapeGate() {
+    if (document.getElementById('apex-landscape-gate')) return;
+    const gate = document.createElement('div');
+    gate.id = 'apex-landscape-gate';
+    gate.setAttribute('role', 'dialog');
+    gate.setAttribute('aria-modal', 'true');
+    gate.innerHTML = `
+      <div class="apex-rotate-icon">
+        <svg class="apex-rotate-svg" viewBox="0 0 64 64" fill="none" stroke="#facc15" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="20" y="8" width="24" height="48" rx="5" fill="rgba(255,255,255,0.06)"/>
+          <line x1="29" y1="49" x2="35" y2="49"/>
+          <path d="M12 28c-3-8 1-16 8-19" stroke="#f87171"/>
+          <polyline points="8,24 12,29 17,25" stroke="#f87171"/>
+        </svg>
+      </div>
+      <div class="apex-font-display" style="font-size:clamp(24px,6vw,34px);font-weight:700;font-style:italic;letter-spacing:0.04em;color:#fff;text-transform:uppercase">
+        Pon tu pantalla en horizontal
+      </div>
+      <div style="max-width:340px;font-size:14px;line-height:1.5;color:#cbd5e1">
+        Para iniciar y ejecutar <strong>Apex Karting 3D</strong> es obligatorio girar el dispositivo a <strong>modo horizontal</strong>.
+      </div>
+      <button type="button" id="apex-force-landscape-btn" class="apex-btn apex-btn-primary" style="padding:12px 22px;font-size:14px;margin-top:4px">
+        ACTIVAR MODO HORIZONTAL
+      </button>
+    `;
+    document.body.appendChild(gate);
+    gate.querySelector('#apex-force-landscape-btn').addEventListener('click', async () => {
+      try {
+        if (document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+      } catch {}
+      try {
+        if (screen.orientation && screen.orientation.lock) {
+          await screen.orientation.lock('landscape');
+        }
+      } catch {}
+      updateLandscapeGate();
+    });
+    updateLandscapeGate();
+  }
+
+  function updateLandscapeGate() {
+    const gate = document.getElementById('apex-landscape-gate');
+    if (!gate) return;
+    const portrait = isPortrait();
+    gate.classList.toggle('open', portrait);
+    if (portrait) {
+      const eng = getEngine();
+      if (eng?.touchControls) {
+        eng.touchControls.left = false;
+        eng.touchControls.right = false;
+        eng.touchControls.throttle = false;
+        eng.touchControls.brake = false;
+        eng.touchControls.steerAnalog = 0;
+      }
+    }
+  }
+
+  function hideHomeScreen() {
+    const el = document.getElementById('pantalla-usuario');
+    if (el) el.style.display = 'none';
+    const bar = document.getElementById('apex-topbar');
+    if (bar) bar.style.display = 'none';
+  }
+
+  function enterGame() {
+    if (isPortrait()) {
+      updateLandscapeGate();
+      return;
+    }
+    const inp = document.getElementById('apex-pilot-input');
+    if (inp) syncPilotToEngine(inp.value);
+    hideHomeScreen();
+    if (state.controlMode === 'tilt') enableTilt();
+    loadPilotRecords(state.pilotName);
+    const eng = getEngine();
+    if (eng?.audio?.unlock) eng.audio.unlock();
+  }
+
+  // Top utility bar (always available in menu/race)
+  function buildTopBar() {
+    if (document.getElementById('apex-topbar')) return;
+    const bar = document.createElement('div');
+    bar.id = 'apex-topbar';
+    document.body.appendChild(bar);
+    refreshTopBar();
+  }
+
+  function refreshTopBar() {
+    const bar = document.getElementById('apex-topbar');
+    if (!bar) return;
+    const modeLabel = state.controlMode === 'arrows' ? '← →' : state.controlMode === 'wheel' ? 'VOLANTE' : 'GIRO';
+    const customBtn = state.customTracks.length
+      ? `<button type="button" class="apex-chip-btn" id="apex-tb-custom">PISTAS (${state.customTracks.length})</button>`
+      : '';
+    const roomBadge = state.onlineRoom
+      ? `<button type="button" class="apex-chip-btn online" id="apex-tb-online">SALA ${escapeHtml(state.onlineRoom.code)} (${state.onlineRoom.players?.length || 1})</button>`
+      : `<button type="button" class="apex-chip-btn online" id="apex-tb-online">ONLINE</button>`;
+    const googleChip = state.googleUser
+      ? `<button type="button" class="apex-chip-btn google" id="apex-tb-google" title="Ver historial en la nube">● NUBE</button>`
+      : `<button type="button" class="apex-chip-btn" id="apex-tb-google" title="Entrar con Google para guardar siempre">GOOGLE</button>`;
+    bar.innerHTML = `
+      <button type="button" class="apex-chip-btn" id="apex-tb-home" title="Cambiar piloto / stats">${escapeHtml(state.pilotName)} · ${fmtTime(state.records.bestLapMs)}</button>
+      ${googleChip}
+      <button type="button" class="apex-chip-btn" id="apex-tb-mode" title="Cambiar modo de conducción">${modeLabel}</button>
+      ${customBtn}
+      ${roomBadge}
+      <button type="button" class="apex-chip-btn accent" id="apex-tb-creator">CREADOR</button>
+    `;
+    bar.querySelector('#apex-tb-home').onclick = () => {
+      const scr = document.getElementById('pantalla-usuario');
+      if (scr) {
+        updateHomeStats();
+        updateHomeModeButtons();
+        renderGoogleSlot();
+        scr.style.display = 'flex';
+      }
+    };
+    bar.querySelector('#apex-tb-google').onclick = () => {
+      if (state.googleUser) openHistoryModal();
+      else handleGoogleSignIn();
+    };
+    bar.querySelector('#apex-tb-mode').onclick = () => {
+      const order = ['arrows', 'wheel', 'tilt'];
+      const next = order[(order.indexOf(state.controlMode) + 1) % order.length];
+      setControlMode(next);
+      showToast(`Conducción: ${next === 'arrows' ? 'Flechas' : next === 'wheel' ? 'Volante' : 'Girar celular'}`);
+    };
+    const cb = bar.querySelector('#apex-tb-custom');
+    if (cb) cb.onclick = openCustomTracksModal;
+    bar.querySelector('#apex-tb-online').onclick = openOnlineModal;
+    bar.querySelector('#apex-tb-creator').onclick = openCreatorModal;
+  }
+
+  // Dynamic driving controls HUD (left switches mode, right ALWAYS has FRENO / GAS)
+  function buildDriveHud() {
+    if (document.getElementById('apex-drive-hud')) return;
+    const hud = document.createElement('div');
+    hud.id = 'apex-drive-hud';
+    document.body.appendChild(hud);
+    renderDriveHud();
+  }
+
+  function renderDriveHud() {
+    const hud = document.getElementById('apex-drive-hud');
+    if (!hud) return;
+
+    let leftHtml = '';
+    if (state.controlMode === 'arrows') {
+      leftHtml = `
+        <button type="button" class="apex-arrow-btn" id="apex-btn-left" aria-label="Izquierda">←</button>
+        <button type="button" class="apex-arrow-btn" id="apex-btn-right" aria-label="Derecha">→</button>
+      `;
+    } else if (state.controlMode === 'wheel') {
+      leftHtml = `
+        <svg id="apex-wheel" viewBox="0 0 120 120" aria-label="Volante">
+          <circle cx="60" cy="60" r="50" fill="rgba(11,14,20,0.68)" stroke="#1e293b" stroke-width="14"/>
+          <circle cx="60" cy="60" r="50" fill="none" stroke="#94a3b8" stroke-width="2" stroke-dasharray="14 6"/>
+          <rect x="55" y="6" width="10" height="12" rx="3" fill="#dc2626"/>
+          <line x1="60" y1="60" x2="60" y2="108" stroke="#334155" stroke-width="11" stroke-linecap="round"/>
+          <line x1="14" y1="54" x2="106" y2="54" stroke="#334155" stroke-width="11" stroke-linecap="round"/>
+          <circle cx="60" cy="60" r="14" fill="#dc2626" stroke="#facc15" stroke-width="2.5"/>
+          <text x="60" y="64" text-anchor="middle" fill="#fff" font-size="9" font-family="Chakra Petch" font-weight="700">AK</text>
+        </svg>
+      `;
+    } else {
+      leftHtml = `
+        <div class="apex-tilt-box">
+          <div style="font-size:10px;font-weight:700;color:#cbd5e1;letter-spacing:0.08em">GIROSCOPIO</div>
+          <div class="apex-tilt-track"><div id="apex-tilt-dot"></div></div>
+          <button type="button" id="apex-tilt-cal" class="apex-chip-btn" style="padding:3px 9px;font-size:10px">CALIBRAR</button>
+        </div>
+      `;
+    }
+
+    hud.innerHTML = `
+      <div class="apex-ctrl-left">${leftHtml}</div>
+      <div class="apex-ctrl-right">
+        <button type="button" class="apex-pedal-btn apex-pedal-brake" id="apex-btn-brake">FRENO</button>
+        <button type="button" class="apex-pedal-btn apex-pedal-gas" id="apex-btn-gas">GAS</button>
+      </div>
+    `;
+
+    // Right-side pedals (ALWAYS present in all 3 modes)
+    bindHoldButton(hud.querySelector('#apex-btn-brake'), (v) => {
+      const eng = getEngine();
+      if (eng?.touchControls) eng.touchControls.brake = v;
+    });
+    bindHoldButton(hud.querySelector('#apex-btn-gas'), (v) => {
+      const eng = getEngine();
+      if (eng?.touchControls) eng.touchControls.throttle = v;
+    });
+
+    if (state.controlMode === 'arrows') {
+      bindHoldButton(hud.querySelector('#apex-btn-left'), (v) => {
+        const eng = getEngine();
+        if (eng?.touchControls) {
+          eng.touchControls.left = v;
+          eng.touchControls.steerAnalog = 0;
+        }
+      });
+      bindHoldButton(hud.querySelector('#apex-btn-right'), (v) => {
+        const eng = getEngine();
+        if (eng?.touchControls) {
+          eng.touchControls.right = v;
+          eng.touchControls.steerAnalog = 0;
+        }
+      });
+    } else if (state.controlMode === 'wheel') {
+      bindSteeringWheel(hud.querySelector('#apex-wheel'));
+    } else {
+      const cal = hud.querySelector('#apex-tilt-cal');
+      if (cal) cal.onclick = () => { state.tiltZero = null; enableTilt(); };
+    }
+  }
+
+  function bindHoldButton(btn, cb) {
+    if (!btn) return;
+    const on = (e) => { e.preventDefault(); btn.classList.add('pressed'); cb(true); };
+    const off = (e) => { e.preventDefault(); btn.classList.remove('pressed'); cb(false); };
+    btn.addEventListener('pointerdown', on);
+    btn.addEventListener('pointerup', off);
+    btn.addEventListener('pointercancel', off);
+    btn.addEventListener('pointerleave', off);
+    btn.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  function bindSteeringWheel(wheel) {
+    if (!wheel) return;
+    let centerX = 0, startX = 0;
+    const updateAngle = (clientX) => {
+      const dx = clientX - startX;
+      const steer = Math.max(-1, Math.min(1, dx / 58));
+      state.wheelAngle = steer * 105;
+      wheel.style.transform = `rotate(${state.wheelAngle.toFixed(1)}deg)`;
+      const eng = getEngine();
+      if (eng?.touchControls) {
+        eng.touchControls.steerAnalog = steer;
+        eng.touchControls.left = steer < -0.25;
+        eng.touchControls.right = steer > 0.25;
+      }
+    };
+    const release = (e) => {
+      if (state.wheelPointerId !== null && e?.pointerId !== undefined && e.pointerId !== state.wheelPointerId) return;
+      if (e?.pointerId !== undefined) {
+        try { wheel.releasePointerCapture?.(e.pointerId); } catch {}
+      }
+      state.wheelPointerId = null;
+      state.wheelAngle = 0;
+      wheel.style.transition = 'transform 0.14s ease-out';
+      wheel.style.transform = 'rotate(0deg)';
+      const eng = getEngine();
+      if (eng?.touchControls) {
+        eng.touchControls.steerAnalog = 0;
+        eng.touchControls.left = false;
+        eng.touchControls.right = false;
+      }
+    };
+    wheel.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      state.wheelPointerId = e.pointerId;
+      wheel.setPointerCapture?.(e.pointerId);
+      wheel.style.transition = 'none';
+      const rect = wheel.getBoundingClientRect();
+      centerX = rect.left + rect.width * 0.5;
+      startX = centerX;
+      updateAngle(e.clientX);
+    });
+    wheel.addEventListener('pointermove', (e) => {
+      if (state.wheelPointerId !== e.pointerId) return;
+      e.preventDefault();
+      updateAngle(e.clientX);
+    });
+    wheel.addEventListener('pointerup', release);
+    wheel.addEventListener('pointercancel', release);
+  }
+
+  // Modal helpers
+  function getModalBackdrop() {
+    let bd = document.getElementById('apex-modal-backdrop');
+    if (!bd) {
+      bd = document.createElement('div');
+      bd.id = 'apex-modal-backdrop';
+      document.body.appendChild(bd);
+    }
+    return bd;
+  }
+
+  function closeModal() {
+    state.openModal = null;
+    const bd = getModalBackdrop();
+    bd.classList.remove('open');
+    bd.innerHTML = '';
+  }
+
+  // Cloud Race History Modal (permanent Firestore records for Google account)
+  async function openHistoryModal() {
+    state.openModal = 'history';
+    const bd = getModalBackdrop();
+    bd.classList.add('open');
+    const fb = window.__APEX_FIREBASE__;
+    if (fb && fb.getUser && fb.getUser()) {
+      try {
+        state.googleHistory = await fb.refreshHistory();
+      } catch {}
+    }
+    const tracks = getAllTracks();
+    const trackName = (id) => {
+      const found = tracks.find((t) => t.id === id);
+      return found ? (found.shortName || found.name) : id;
+    };
+    const circuitEntries = Object.entries(state.googleCircuitRecords || {});
+    const bestCircuitsHtml = circuitEntries.length
+      ? circuitEntries
+          .sort((a, b) => a[1] - b[1])
+          .map(([cid, ms]) => `
+            <div class="apex-hist-row">
+              <strong>${escapeHtml(trackName(cid))}</strong>
+              <span class="apex-font-mono" style="color:#facc15;font-weight:700">${fmtTime(ms)}</span>
+            </div>
+          `)
+          .join('')
+      : `<div style="font-size:12px;color:#64748b">Aún no tienes vueltas rápidas guardadas en circuitos.</div>`;
+
+    const historyHtml = (state.googleHistory || []).length
+      ? state.googleHistory
+          .map((h) => {
+            const dt = new Date(h.createdAtMs || Date.now());
+            const dateStr = isNaN(dt.getTime()) ? '' : dt.toLocaleDateString('es', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+            const badge = h.isRace
+              ? `<span style="color:${h.position === 1 ? '#facc15' : '#cbd5e1'};font-weight:700">${h.position > 0 ? 'P' + h.position : 'Carrera'}</span>`
+              : `<span style="color:#4ade80;font-weight:700">Vuelta</span>`;
+            return `
+              <div class="apex-hist-row">
+                <div>
+                  <div style="font-weight:700;color:#fff">${escapeHtml(trackName(h.circuitId))} · ${badge}</div>
+                  <div style="font-size:10.5px;color:#94a3b8">${escapeHtml(dateStr)}</div>
+                </div>
+                <span class="apex-font-mono" style="color:#f8fafc;font-weight:700">${h.lapMs >= 5000 ? fmtTime(h.lapMs) : '--:--.---'}</span>
+              </div>
+            `;
+          })
+          .join('')
+      : `<div style="font-size:12px;color:#64748b">Corre una vuelta o carrera para registrarla aquí para siempre.</div>`;
+
+    bd.innerHTML = `
+      <div class="apex-modal apex-font-sans" style="max-width:540px">
+        <div class="apex-modal-hdr">
+          <div>
+            <div class="apex-font-display" style="font-size:21px;font-weight:700;color:#4ade80">HISTORIAL EN LA NUBE</div>
+            <div style="font-size:11px;color:#94a3b8">${escapeHtml(state.googleUser?.email || '')}</div>
+          </div>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="apex-tool-btn" id="apex-h-out">Cerrar sesión</button>
+            <button type="button" class="apex-tool-btn" id="apex-m-close">Cerrar</button>
+          </div>
+        </div>
+        <div class="apex-stats-row" style="margin-top:0">
+          <div class="apex-stat-box"><div class="apex-stat-lbl">Carreras</div><div class="apex-stat-val">${state.records.races || 0}</div></div>
+          <div class="apex-stat-box"><div class="apex-stat-lbl">Victorias</div><div class="apex-stat-val">${state.records.wins || 0}</div></div>
+          <div class="apex-stat-box"><div class="apex-stat-lbl">Mejor Global</div><div class="apex-stat-val" style="color:#facc15">${fmtTime(state.records.bestLapMs)}</div></div>
+        </div>
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#94a3b8;margin:10px 0 6px">Mejores vueltas por circuito</div>
+        ${bestCircuitsHtml}
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#94a3b8;margin:14px 0 6px">Últimos registros guardados</div>
+        ${historyHtml}
+      </div>
+    `;
+    bd.querySelector('#apex-m-close').onclick = closeModal;
+    bd.querySelector('#apex-h-out').onclick = async () => {
+      await handleGoogleSignOut();
+      closeModal();
+    };
+  }
+
+  // Custom Tracks Quick Picker Modal
+  function openCustomTracksModal() {
+    state.openModal = 'customTracks';
+    const bd = getModalBackdrop();
+    bd.classList.add('open');
+    const listHtml = state.customTracks.length
+      ? state.customTracks.map((t) => `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;background:#141b28;border:1px solid rgba(255,255,255,0.1);border-radius:12px;padding:10px 12px;margin-bottom:8px">
+          <div>
+            <div style="font-weight:700;color:#fff">${escapeHtml(t.name)}</div>
+            <div style="font-size:11px;color:#94a3b8">${t.lengthMeters} m · Ancho ${t.trackWidth} m ${t.hasBridge ? '· Puente/Túnel' : ''}</div>
+          </div>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="apex-btn apex-btn-primary" style="padding:7px 12px;font-size:12px" data-play="${escapeHtml(t.id)}">CORRER</button>
+          </div>
+        </div>
+      `).join('')
+      : `<div style="color:#94a3b8;font-size:13px">Aún no hay pistas creadas.</div>`;
+    bd.innerHTML = `
+      <div class="apex-modal apex-font-sans" style="max-width:520px">
+        <div class="apex-modal-hdr">
+          <div class="apex-font-display" style="font-size:20px;font-weight:700">PISTAS CREADAS</div>
+          <button type="button" class="apex-tool-btn" id="apex-m-close">Cerrar</button>
+        </div>
+        ${listHtml}
+      </div>
+    `;
+    bd.querySelector('#apex-m-close').onclick = closeModal;
+    bd.querySelectorAll('[data-play]').forEach((btn) => {
+      btn.onclick = () => {
+        const id = btn.getAttribute('data-play');
+        closeModal();
+        launchTrackLocal(id, 'race');
+      };
+    });
+  }
+
+  function launchTrackLocal(circuitId, mode = 'race') {
+    if (isPortrait()) {
+      updateLandscapeGate();
+      return;
+    }
+    const eng = getEngine();
+    if (!eng) {
+      showToast('El motor 3D aún se está cargando...');
+      return;
+    }
+    hideHomeScreen();
+    const base = { ...(eng.settings || {}) };
+    base.circuitId = circuitId;
+    base.mode = mode === 'practice' ? 'timeTrial' : 'race';
+    base.laps = base.laps || 3;
+    base.aiCount = mode === 'practice' ? 0 : (base.aiCount || 5);
+    base.useQualifying = false;
+    eng.pilotName = state.pilotName;
+    eng.startRace(base);
+    showToast(`Cargando ${circuitId}...`);
+  }
+
+  // Creator Mode (Server-side Email + Password Login + Interactive Track Builder + Download HTML)
+  async function checkCreatorSession() {
+    try {
+      const headers = state.creatorToken ? { Authorization: `Bearer ${state.creatorToken}` } : {};
+      const res = await fetch('/api/creator/me', { headers, credentials: 'include' });
+      const data = await res.json();
+      if (data.authenticated) {
+        state.creatorEmail = data.email || '';
+        return true;
+      }
+      state.creatorEmail = '';
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  async function openCreatorModal() {
+    state.openModal = 'creator';
+    const bd = getModalBackdrop();
+    bd.classList.add('open');
+    const isAuth = await checkCreatorSession();
+    if (!isAuth) {
+      renderCreatorLogin(bd);
+    } else {
+      renderCreatorEditor(bd);
+    }
+  }
+
+  function renderCreatorLogin(bd) {
+    bd.innerHTML = `
+      <div class="apex-modal apex-font-sans" style="max-width:430px">
+        <div class="apex-modal-hdr">
+          <div class="apex-font-display" style="font-size:21px;font-weight:700;color:#facc15">MODO CREADOR</div>
+          <button type="button" class="apex-tool-btn" id="apex-m-close">Cerrar</button>
+        </div>
+        <div style="font-size:13px;color:#cbd5e1;margin-bottom:12px">Acceso exclusivo del creador para diseñar pistas nuevas y descargar el HTML del juego.</div>
+        <label style="font-size:11px;color:#94a3b8;font-weight:700;text-transform:uppercase">Correo de creador</label>
+        <input id="apex-c-email" type="email" class="apex-input" style="margin:4px 0 10px" placeholder="correo@ejemplo.com" autocomplete="username" />
+        <label style="font-size:11px;color:#94a3b8;font-weight:700;text-transform:uppercase">Contraseña</label>
+        <input id="apex-c-pass" type="password" class="apex-input" style="margin:4px 0 12px" placeholder="••••••••••••" autocomplete="current-password" />
+        <div id="apex-c-err" style="color:#f87171;font-size:12px;margin-bottom:8px;min-height:16px"></div>
+        <button id="apex-c-login" type="button" class="apex-btn apex-btn-amber" style="width:100%;padding:12px;font-size:15px">INICIAR SESIÓN</button>
+      </div>
+    `;
+    bd.querySelector('#apex-m-close').onclick = closeModal;
+    const submit = async () => {
+      const email = bd.querySelector('#apex-c-email').value.trim();
+      const password = bd.querySelector('#apex-c-pass').value;
+      const err = bd.querySelector('#apex-c-err');
+      err.textContent = '';
+      try {
+        const res = await fetch('/api/creator/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ email, password }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          err.textContent = data.error || 'Credenciales incorrectas.';
+          return;
+        }
+        state.creatorToken = data.token || '';
+        state.creatorEmail = data.email || email;
+        sessionStorage.setItem(STORAGE_CREATOR_TOKEN, state.creatorToken);
+        renderCreatorEditor(bd);
+      } catch {
+        err.textContent = 'No se pudo conectar con el servidor.';
+      }
+    };
+    bd.querySelector('#apex-c-login').onclick = submit;
+    bd.querySelector('#apex-c-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+  }
+
+  async function downloadGameHtml(bd) {
+    const dlBtn = bd?.querySelector('#apex-c-dl');
+    const fbBar = bd?.querySelector('#apex-dl-fallback');
+    if (dlBtn) {
+      dlBtn.disabled = true;
+      dlBtn.textContent = 'GENERANDO...';
+    }
+    try {
+      const headers = state.creatorToken ? { Authorization: `Bearer ${state.creatorToken}` } : {};
+      const res = await fetch('/api/download-game', { headers, credentials: 'include', cache: 'no-store' });
+      if (res.status === 401) {
+        state.creatorToken = '';
+        sessionStorage.removeItem(STORAGE_CREATOR_TOKEN);
+        if (bd) renderCreatorLogin(bd);
+        showToast('Tu sesión de creador expiró. Vuelve a iniciar sesión para descargar.');
+        return;
+      }
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        showToast(d.error || 'No se pudo descargar el HTML.');
+        return;
+      }
+      const htmlText = await res.text();
+      const blob = new Blob([htmlText], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'apex-karting-3d.html';
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+
+      if (fbBar) {
+        const directHref = state.creatorToken
+          ? `/api/download-game?token=${encodeURIComponent(state.creatorToken)}`
+          : '/api/download-game';
+        fbBar.style.display = 'flex';
+        fbBar.innerHTML = `
+          <span style="font-size:12px;color:#cbd5e1">Archivo listo (${(blob.size / 1048576).toFixed(2)} MB).</span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <a href="${url}" download="apex-karting-3d.html" class="apex-tool-btn" style="text-decoration:none;color:#4ade80;border-color:rgba(74,222,128,0.5)">Guardar copia</a>
+            <a href="${directHref}" target="_blank" rel="noopener" download="apex-karting-3d.html" class="apex-tool-btn" style="text-decoration:none;color:#facc15;border-color:rgba(250,204,21,0.5)">Descarga directa</a>
+          </div>
+        `;
+      }
+      showToast('Descarga lista: apex-karting-3d.html');
+    } catch {
+      if (fbBar) {
+        const directHref = state.creatorToken
+          ? `/api/download-game?token=${encodeURIComponent(state.creatorToken)}`
+          : '/api/download-game';
+        fbBar.style.display = 'flex';
+        fbBar.innerHTML = `
+          <span style="font-size:12px;color:#fca5a5">Descarga automática bloqueada.</span>
+          <a href="${directHref}" target="_blank" rel="noopener" download="apex-karting-3d.html" class="apex-tool-btn" style="text-decoration:none;color:#facc15;border-color:rgba(250,204,21,0.5)">Abrir descarga directa</a>
+        `;
+      }
+      showToast('Error al descargar el HTML.');
+    } finally {
+      if (dlBtn) {
+        dlBtn.disabled = false;
+        dlBtn.textContent = 'DESCARGAR HTML';
+      }
+    }
+  }
+
+  function renderCreatorEditor(bd) {
+    const ed = {
+      tool: 'road', // road | bridge | tunnel | tire | tree | grandstand | light | tireStack
+      points: [],
+      bridges: new Set(),
+      tunnels: new Set(),
+      tires: new Set(),
+      props: [],
+    };
+
+    const existingHtml = () => state.customTracks.length
+      ? state.customTracks.map((t) => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:9px;background:#141b28;border:1px solid rgba(255,255,255,0.08);margin-bottom:6px;font-size:12px">
+            <span><strong>${escapeHtml(t.name)}</strong> <span style="color:#94a3b8">(${t.lengthMeters} m)</span></span>
+            <div style="display:flex;gap:6px">
+              <button type="button" class="apex-tool-btn" data-ed-play="${escapeHtml(t.id)}">Jugar</button>
+              <button type="button" class="apex-tool-btn" style="color:#fca5a5" data-ed-del="${escapeHtml(t.id)}">Borrar</button>
+            </div>
+          </div>
+        `).join('')
+      : `<div style="font-size:12px;color:#64748b">Todavía no has publicado pistas propias.</div>`;
+
+    bd.innerHTML = `
+      <div class="apex-modal apex-font-sans">
+        <div class="apex-modal-hdr">
+          <div>
+            <div class="apex-font-display" style="font-size:21px;font-weight:700;color:#facc15">CREADOR DE PISTAS</div>
+            <div style="font-size:11px;color:#94a3b8">Sesión: ${escapeHtml(state.creatorEmail)}</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="apex-btn apex-btn-green" id="apex-c-dl" style="padding:7px 12px;font-size:12px">DESCARGAR HTML</button>
+            <button type="button" class="apex-tool-btn" id="apex-c-logout">Salir</button>
+            <button type="button" class="apex-tool-btn" id="apex-m-close">Cerrar</button>
+          </div>
+        </div>
+        <div id="apex-dl-fallback" style="display:none;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:rgba(22,163,74,0.12);border:1px solid rgba(74,222,128,0.38);border-radius:10px;padding:8px 10px;margin-bottom:10px"></div>
+
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
+          <button type="button" class="apex-tool-btn active" data-tool="road">Pavimento</button>
+          <button type="button" class="apex-tool-btn" data-tool="bridge">Puente</button>
+          <button type="button" class="apex-tool-btn" data-tool="tunnel">Túnel</button>
+          <button type="button" class="apex-tool-btn" data-tool="tire">Neumáticos</button>
+          <button type="button" class="apex-tool-btn" data-tool="tree">Árbol</button>
+          <button type="button" class="apex-tool-btn" data-tool="grandstand">Grada</button>
+          <button type="button" class="apex-tool-btn" data-tool="light">Luz</button>
+          <button type="button" class="apex-tool-btn" data-tool="tireStack">Pila</button>
+        </div>
+
+        <canvas id="apex-ed-canvas" width="760" height="390" style="width:100%;height:auto;border-radius:12px;border:1px solid rgba(255,255,255,0.16);background:#1b281c;cursor:crosshair;touch-action:none"></canvas>
+        <div id="apex-ed-hint" style="font-size:11px;color:#94a3b8;margin:6px 0 10px">Haz clic en el mapa para trazar puntos de pavimento. El primer punto será la línea de Salida/Meta.</div>
+
+        <div style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:8px;margin-bottom:10px">
+          <input id="apex-ed-name" class="apex-input" placeholder="Nombre de la pista (ej. Costa Verde)" maxlength="26" />
+          <input id="apex-ed-width" type="number" class="apex-input" min="7.6" max="12" step="0.2" value="9.2" title="Ancho (m)" />
+          <input id="apex-ed-kerb" type="color" class="apex-input" style="padding:4px" value="#e11d48" title="Color pianitos" />
+          <input id="apex-ed-bar" type="color" class="apex-input" style="padding:4px" value="#16a34a" title="Color barreras" />
+        </div>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+          <button type="button" class="apex-tool-btn" id="apex-ed-undo">Deshacer</button>
+          <button type="button" class="apex-tool-btn" id="apex-ed-clear">Limpiar</button>
+          <button type="button" class="apex-tool-btn" id="apex-ed-sample">Plantilla rápida</button>
+          <button type="button" class="apex-btn apex-btn-primary" id="apex-ed-save" style="margin-left:auto;padding:9px 18px;font-size:14px">GUARDAR Y AGREGAR AL JUEGO</button>
+        </div>
+
+        <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:10px">
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#94a3b8;margin-bottom:6px">Pistas creadas publicadas</div>
+          <div id="apex-ed-list">${existingHtml()}</div>
+        </div>
+      </div>
+    `;
+
+    const canvas = bd.querySelector('#apex-ed-canvas');
+    const ctx = canvas.getContext('2d');
+    const WORLD = 140; // [-140..140] m
+
+    const toWorld = (cx, cy) => [
+      Number(((cx / canvas.width - 0.5) * WORLD * 2).toFixed(1)),
+      Number(((cy / canvas.height - 0.5) * WORLD * 1.45).toFixed(1)),
+    ];
+    const toCanvas = (x, z) => [
+      (x / (WORLD * 2) + 0.5) * canvas.width,
+      (z / (WORLD * 1.45) + 0.5) * canvas.height,
+    ];
+
+    const draw = () => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      // Grid
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x < canvas.width; x += 38) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke(); }
+      for (let y = 0; y < canvas.height; y += 38) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke(); }
+
+      // Track ribbon
+      if (ed.points.length >= 2) {
+        ctx.beginPath();
+        ed.points.forEach(([x, z], i) => {
+          const [cx, cy] = toCanvas(x, z);
+          if (i === 0) ctx.moveTo(cx, cy);
+          else ctx.lineTo(cx, cy);
+        });
+        if (ed.points.length >= 3) ctx.closePath();
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 22;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.stroke();
+
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 6]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Highlight bridge / tunnel / tire points
+      ed.points.forEach(([x, z], i) => {
+        const [cx, cy] = toCanvas(x, z);
+        if (ed.bridges.has(i)) {
+          ctx.fillStyle = '#facc15';
+          ctx.beginPath(); ctx.arc(cx, cy, 13, 0, Math.PI * 2); ctx.fill();
+        } else if (ed.tunnels.has(i)) {
+          ctx.fillStyle = '#38bdf8';
+          ctx.beginPath(); ctx.arc(cx, cy, 13, 0, Math.PI * 2); ctx.fill();
+        } else if (ed.tires.has(i)) {
+          ctx.fillStyle = '#ef4444';
+          ctx.beginPath(); ctx.arc(cx, cy, 11, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.fillStyle = i === 0 ? '#ffffff' : '#22c55e';
+        ctx.beginPath(); ctx.arc(cx, cy, i === 0 ? 7 : 5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 9px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(i === 0 ? 'S' : String(i), cx, cy);
+      });
+
+      // Props
+      for (const p of ed.props) {
+        const [cx, cy] = toCanvas(p.x, p.z);
+        ctx.fillStyle = p.type === 'tree' ? '#16a34a' : p.type === 'grandstand' ? '#f59e0b' : p.type === 'light' ? '#fef08a' : '#f43f5e';
+        ctx.beginPath(); ctx.arc(cx, cy, 6, 0, Math.PI * 2); ctx.fill();
+      }
+    };
+
+    const nearestIdx = (wx, wz) => {
+      let best = -1, bestD = 18;
+      ed.points.forEach(([x, z], i) => {
+        const d = Math.hypot(x - wx, z - wz);
+        if (d < bestD) { bestD = d; best = i; }
+      });
+      return best;
+    };
+
+    canvas.addEventListener('pointerdown', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const cx = (e.clientX - rect.left) * (canvas.width / rect.width);
+      const cy = (e.clientY - rect.top) * (canvas.height / rect.height);
+      const [wx, wz] = toWorld(cx, cy);
+      if (ed.tool === 'road') {
+        ed.points.push([wx, wz]);
+      } else if (ed.tool === 'bridge' || ed.tool === 'tunnel' || ed.tool === 'tire') {
+        const idx = nearestIdx(wx, wz);
+        if (idx >= 0) {
+          const set = ed.tool === 'bridge' ? ed.bridges : ed.tool === 'tunnel' ? ed.tunnels : ed.tires;
+          if (set.has(idx)) set.delete(idx);
+          else {
+            ed.bridges.delete(idx); ed.tunnels.delete(idx); ed.tires.delete(idx);
+            set.add(idx);
+          }
+        }
+      } else {
+        ed.props.push({ type: ed.tool, x: wx, z: wz, rotY: 0 });
+      }
+      draw();
+    });
+
+    bd.querySelectorAll('[data-tool]').forEach((btn) => {
+      btn.onclick = () => {
+        ed.tool = btn.getAttribute('data-tool');
+        bd.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('active', b === btn));
+        const hints = {
+          road: 'Haz clic en el mapa para añadir puntos del trazado. El punto S es Salida/Meta.',
+          bridge: 'Haz clic sobre un punto del trazado para marcar/quitar un PUENTE elevado.',
+          tunnel: 'Haz clic sobre un punto del trazado para marcar/quitar un TÚNEL.',
+          tire: 'Haz clic sobre un punto para marcar/quitar zona de NEUMÁTICOS.',
+          tree: 'Haz clic alrededor de la pista para colocar un ÁRBOL.',
+          grandstand: 'Haz clic afuera de la pista para colocar una GRADA.',
+          light: 'Haz clic alrededor de la pista para colocar una TORRE DE LUZ.',
+          tireStack: 'Haz clic alrededor de la pista para colocar una PILA DE NEUMÁTICOS.',
+        };
+        bd.querySelector('#apex-ed-hint').textContent = hints[ed.tool] || '';
+      };
+    });
+
+    bd.querySelector('#apex-ed-undo').onclick = () => {
+      if (['tree', 'grandstand', 'light', 'tireStack'].includes(ed.tool) && ed.props.length) ed.props.pop();
+      else if (ed.points.length) {
+        const last = ed.points.length - 1;
+        ed.points.pop();
+        ed.bridges.delete(last); ed.tunnels.delete(last); ed.tires.delete(last);
+      }
+      draw();
+    };
+    bd.querySelector('#apex-ed-clear').onclick = () => {
+      ed.points = []; ed.bridges.clear(); ed.tunnels.clear(); ed.tires.clear(); ed.props = [];
+      draw();
+    };
+    bd.querySelector('#apex-ed-sample').onclick = () => {
+      ed.points = [
+        [0, 68], [-55, 68], [-92, 42], [-96, -24], [-58, -66],
+        [4, -52], [44, -72], [96, -42], [94, 24], [58, 68],
+      ];
+      ed.bridges = new Set([5]);
+      ed.tunnels = new Set([9]);
+      ed.tires = new Set([2, 7]);
+      ed.props = [
+        { type: 'grandstand', x: 0, z: 86, rotY: 0 },
+        { type: 'tree', x: -115, z: -55, rotY: 0 },
+        { type: 'tree', x: 112, z: -60, rotY: 0 },
+        { type: 'light', x: -35, z: 82, rotY: 0 },
+      ];
+      draw();
+    };
+
+    bd.querySelector('#apex-c-dl').onclick = () => downloadGameHtml(bd);
+    bd.querySelector('#apex-c-logout').onclick = async () => {
+      await fetch('/api/creator/logout', { method: 'POST', credentials: 'include' });
+      state.creatorToken = '';
+      state.creatorEmail = '';
+      sessionStorage.removeItem(STORAGE_CREATOR_TOKEN);
+      closeModal();
+      showToast('Sesión de creador cerrada.');
+    };
+    bd.querySelector('#apex-m-close').onclick = closeModal;
+
+    const bindListButtons = () => {
+      bd.querySelectorAll('[data-ed-play]').forEach((b) => {
+        b.onclick = () => { closeModal(); launchTrackLocal(b.getAttribute('data-ed-play'), 'race'); };
+      });
+      bd.querySelectorAll('[data-ed-del]').forEach((b) => {
+        b.onclick = async () => {
+          const id = b.getAttribute('data-ed-del');
+          const headers = state.creatorToken ? { Authorization: `Bearer ${state.creatorToken}` } : {};
+          const res = await fetch(`/api/tracks/${encodeURIComponent(id)}`, { method: 'DELETE', headers, credentials: 'include' });
+          if (res.status === 401) {
+            state.creatorToken = '';
+            sessionStorage.removeItem(STORAGE_CREATOR_TOKEN);
+            renderCreatorLogin(bd);
+            showToast('Tu sesión de creador expiró. Inicia sesión de nuevo.');
+            return;
+          }
+          if (res.ok) {
+            const data = await res.json().catch(() => ({}));
+            window.__APEX_TRACK_API__?.removeTrack(id);
+            state.customTracks = data.tracks || [];
+            bd.querySelector('#apex-ed-list').innerHTML = existingHtml();
+            bindListButtons();
+            updateHomeCustomTracksButton();
+            refreshTopBar();
+            showToast('Pista eliminada.');
+          } else {
+            const err = await res.json().catch(() => ({}));
+            showToast(err.error || 'No se pudo eliminar la pista.');
+          }
+        };
+      });
+    };
+    bindListButtons();
+
+    bd.querySelector('#apex-ed-save').onclick = async () => {
+      const name = bd.querySelector('#apex-ed-name').value.trim();
+      if (!name) return showToast('Escribe un nombre para la pista.');
+      if (ed.points.length < 6) return showToast('Dibuja al menos 6 puntos en el mapa.');
+      const headers = {
+        'Content-Type': 'application/json',
+        ...(state.creatorToken ? { Authorization: `Bearer ${state.creatorToken}` } : {}),
+      };
+      const res = await fetch('/api/tracks', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+        body: JSON.stringify({
+          name,
+          trackWidth: Number(bd.querySelector('#apex-ed-width').value) || 9.2,
+          kerbColorA: bd.querySelector('#apex-ed-kerb').value,
+          barrierColorA: bd.querySelector('#apex-ed-bar').value,
+          points: ed.points,
+          bridgeIndices: [...ed.bridges],
+          tunnelIndices: [...ed.tunnels],
+          tireIndices: [...ed.tires],
+          props: ed.props,
+        }),
+      });
+      if (res.status === 401) {
+        state.creatorToken = '';
+        sessionStorage.removeItem(STORAGE_CREATOR_TOKEN);
+        renderCreatorLogin(bd);
+        showToast('Tu sesión de creador expiró. Inicia sesión de nuevo.');
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return showToast(data.error || 'No se pudo guardar la pista.');
+      applyCustomTracks(data.tracks || []);
+      bd.querySelector('#apex-ed-list').innerHTML = existingHtml();
+      bindListButtons();
+      showToast(`Pista "${data.track.name}" agregada al juego.`);
+    };
+
+    draw();
+  }
+
+  // Real-Time Online Multiplayer (WebSocket /ws/online — works on ALL circuits, practice + race!)
+  function ensureWs() {
+    if (state.ws && (state.ws.readyState === 0 || state.ws.readyState === 1)) return state.ws;
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${location.host}/ws/online`);
+    state.onlineStatus = 'connecting';
+    state.ws = ws;
+
+    ws.onopen = () => {
+      state.onlineStatus = 'connected';
+      if (state.openModal === 'online') renderOnlineModal(getModalBackdrop());
+    };
+    ws.onmessage = (evt) => {
+      let msg;
+      try { msg = JSON.parse(evt.data); } catch { return; }
+      if (msg.type === 'welcome') {
+        state.wsId = msg.id;
+        if (Array.isArray(msg.tracks)) applyCustomTracks(msg.tracks);
+      } else if (msg.type === 'tracks_updated') {
+        applyCustomTracks(msg.tracks || []);
+      } else if (msg.type === 'joined') {
+        state.wsId = msg.selfId;
+        state.onlineRoom = msg.room;
+        refreshTopBar();
+        if (state.openModal === 'online') renderOnlineModal(getModalBackdrop());
+        if (msg.room.mode === 'practice') {
+          startOnlineSessionFromRoom(msg.room);
+          closeModal();
+        }
+      } else if (msg.type === 'room_state') {
+        state.onlineRoom = msg.room;
+        const eng = getEngine();
+        if (eng && eng.isOnlineRace) {
+          eng.syncOnlinePlayers(msg.room.players || []);
+        }
+        syncVoicePeers(msg.room?.players || []);
+        refreshTopBar();
+        if (state.openModal === 'online') renderOnlineModal(getModalBackdrop());
+      } else if (msg.type === 'voice_signal') {
+        handleVoiceSignal(msg.fromId, msg.signal);
+      } else if (msg.type === 'session_start') {
+        state.onlineRoom = msg.room;
+        closeModal();
+        startOnlineSessionFromRoom(msg.room);
+      } else if (msg.type === 'remote_state') {
+        const eng = getEngine();
+        if (eng && eng.isOnlineRace && msg.state) {
+          eng.applyRemoteKartFrame(msg.state);
+        }
+      }
+    };
+    ws.onclose = () => {
+      state.onlineStatus = 'offline';
+      state.ws = null;
+      disableVoiceChat(true);
+      if (state.openModal === 'online') renderOnlineModal(getModalBackdrop());
+    };
+    return ws;
+  }
+
+  // WebRTC Peer-to-Peer Voice Chat for Online Mode (/ws/online)
+  const RTC_CONFIG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+
+  function removeVoicePeer(peerId) {
+    const pc = state.voicePeers.get(peerId);
+    if (pc) {
+      try { pc.close(); } catch {}
+      state.voicePeers.delete(peerId);
+    }
+    const audio = state.voiceAudioEls.get(peerId);
+    if (audio) {
+      try { audio.pause(); audio.srcObject = null; audio.remove(); } catch {}
+      state.voiceAudioEls.delete(peerId);
+    }
+  }
+
+  function clearAllVoicePeers() {
+    for (const peerId of Array.from(state.voicePeers.keys())) {
+      removeVoicePeer(peerId);
+    }
+  }
+
+  function getOrCreatePeer(peerId) {
+    let pc = state.voicePeers.get(peerId);
+    if (pc) return pc;
+    pc = new RTCPeerConnection(RTC_CONFIG);
+    state.voicePeers.set(peerId, pc);
+    if (state.voiceStream) {
+      for (const track of state.voiceStream.getTracks()) {
+        pc.addTrack(track, state.voiceStream);
+      }
+    }
+    pc.onicecandidate = (ev) => {
+      if (ev.candidate && state.ws?.readyState === 1) {
+        try {
+          state.ws.send(JSON.stringify({
+            type: 'voice_signal',
+            targetId: peerId,
+            signal: { type: 'ice', candidate: ev.candidate },
+          }));
+        } catch {}
+      }
+    };
+    pc.ontrack = (ev) => {
+      const stream = ev.streams?.[0];
+      if (!stream) return;
+      let audio = state.voiceAudioEls.get(peerId);
+      if (!audio) {
+        audio = document.createElement('audio');
+        audio.autoplay = true;
+        audio.setAttribute('playsinline', 'true');
+        audio.style.display = 'none';
+        document.body.appendChild(audio);
+        state.voiceAudioEls.set(peerId, audio);
+      }
+      audio.srcObject = stream;
+      audio.play().catch(() => {});
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        removeVoicePeer(peerId);
+      }
+    };
+    return pc;
+  }
+
+  function syncVoicePeers(players) {
+    if (!state.voiceActive || !state.wsId || !Array.isArray(players)) return;
+    const validIds = new Set(players.filter((p) => p.id !== state.wsId && p.voiceEnabled).map((p) => p.id));
+    for (const existing of Array.from(state.voicePeers.keys())) {
+      if (!validIds.has(existing)) removeVoicePeer(existing);
+    }
+    for (const peerId of validIds) {
+      if (!state.voicePeers.has(peerId) && state.wsId > peerId) {
+        const pc = getOrCreatePeer(peerId);
+        pc.createOffer()
+          .then((offer) => pc.setLocalDescription(offer))
+          .then(() => {
+            if (pc.localDescription && state.ws?.readyState === 1) {
+              state.ws.send(JSON.stringify({
+                type: 'voice_signal',
+                targetId: peerId,
+                signal: { type: 'sdp', description: pc.localDescription },
+              }));
+            }
+          })
+          .catch(() => {});
+      }
+    }
+  }
+
+  async function handleVoiceSignal(fromId, signal) {
+    if (!fromId || !signal || typeof signal !== 'object') return;
+    if (!state.voiceActive) return;
+    try {
+      const pc = getOrCreatePeer(fromId);
+      if (signal.type === 'sdp' && signal.description) {
+        await pc.setRemoteDescription(new RTCSessionDescription(signal.description));
+        if (signal.description.type === 'offer') {
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          if (pc.localDescription && state.ws?.readyState === 1) {
+            state.ws.send(JSON.stringify({
+              type: 'voice_signal',
+              targetId: fromId,
+              signal: { type: 'sdp', description: pc.localDescription },
+            }));
+          }
+        }
+      } else if (signal.type === 'ice' && signal.candidate) {
+        await pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
+      }
+    } catch {}
+  }
+
+  async function enableVoiceChat() {
+    if (state.voiceActive) {
+      toggleVoiceMute();
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showToast('Tu navegador no permite micrófono en vivo.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: false,
+      });
+      state.voiceStream = stream;
+      state.voiceActive = true;
+      state.voiceMuted = false;
+      if (state.ws?.readyState === 1) {
+        state.ws.send(JSON.stringify({ type: 'voice_status', enabled: true }));
+      }
+      if (state.onlineRoom?.players) syncVoicePeers(state.onlineRoom.players);
+      updateOnlineMicButton();
+      if (state.openModal === 'online') renderOnlineModal(getModalBackdrop());
+      showToast('Chat de voz activado.');
+    } catch {
+      showToast('No se pudo acceder al micrófono. Revisa los permisos.');
+    }
+  }
+
+  function toggleVoiceMute() {
+    if (!state.voiceStream) return;
+    state.voiceMuted = !state.voiceMuted;
+    for (const track of state.voiceStream.getAudioTracks()) {
+      track.enabled = !state.voiceMuted;
+    }
+    updateOnlineMicButton();
+    if (state.openModal === 'online') renderOnlineModal(getModalBackdrop());
+    showToast(state.voiceMuted ? 'Micrófono silenciado.' : 'Micrófono abierto.');
+  }
+
+  function disableVoiceChat(silent = false) {
+    if (state.voiceStream) {
+      for (const track of state.voiceStream.getTracks()) {
+        try { track.stop(); } catch {}
+      }
+      state.voiceStream = null;
+    }
+    state.voiceActive = false;
+    state.voiceMuted = false;
+    clearAllVoicePeers();
+    if (state.ws?.readyState === 1) {
+      try { state.ws.send(JSON.stringify({ type: 'voice_status', enabled: false })); } catch {}
+    }
+    updateOnlineMicButton();
+    if (!silent && state.openModal === 'online') renderOnlineModal(getModalBackdrop());
+    if (!silent) showToast('Chat de voz desactivado.');
+  }
+
+  function buildOnlineMicButton() {
+    if (document.getElementById('apex-online-mic-btn')) return;
+    const btn = document.createElement('button');
+    btn.id = 'apex-online-mic-btn';
+    btn.type = 'button';
+    btn.addEventListener('click', () => {
+      if (!state.voiceActive) enableVoiceChat();
+      else toggleVoiceMute();
+    });
+    document.body.appendChild(btn);
+    updateOnlineMicButton();
+  }
+
+  function updateOnlineMicButton() {
+    const btn = document.getElementById('apex-online-mic-btn');
+    if (!btn) return;
+    if (!state.voiceActive) {
+      btn.classList.remove('active', 'muted');
+      btn.textContent = '🎤 VOZ OFF';
+    } else if (state.voiceMuted) {
+      btn.classList.remove('active');
+      btn.classList.add('muted');
+      btn.textContent = '🔇 MIC MUDO';
+    } else {
+      btn.classList.remove('muted');
+      btn.classList.add('active');
+      btn.textContent = '🎙️ MIC ON';
+    }
+  }
+
+  function startOnlineSessionFromRoom(room) {
+    if (isPortrait()) {
+      updateLandscapeGate();
+      return;
+    }
+    const eng = getEngine();
+    if (!eng) {
+      showToast('El motor 3D aún está iniciando.');
+      return;
+    }
+    hideHomeScreen();
+    const base = { ...(eng.settings || {}) };
+    base.circuitId = room.circuitId || 'km42';
+    base.laps = room.laps || 3;
+    base.aiCount = 0;
+    base.useQualifying = false;
+    eng.pilotName = state.pilotName;
+    eng.startOnlineRace(base, state.wsId || 'player', room.players || [], 'san_felipe', room.mode === 'practice' ? 'practice' : 'race');
+    showToast(room.mode === 'practice' ? 'Entrenamiento libre online iniciado.' : '¡Carrera online iniciada!');
+  }
+
+  window.__APEX_ON_FRAME__ = (frame) => {
+    if (!state.ws || state.ws.readyState !== 1 || !state.onlineRoom) return;
+    try {
+      state.ws.send(JSON.stringify({ type: 'state', ...frame }));
+    } catch {}
+  };
+
+  async function openOnlineModal() {
+    state.openModal = 'online';
+    const bd = getModalBackdrop();
+    bd.classList.add('open');
+    ensureWs();
+    try {
+      const res = await fetch('/api/online/rooms');
+      if (res.ok) {
+        const data = await res.json();
+        state.onlineRoomsList = data.rooms || [];
+      }
+    } catch {}
+    renderOnlineModal(bd);
+  }
+
+  function renderOnlineModal(bd) {
+    const tracks = getAllTracks();
+    const trackOptions = tracks
+      .map((t) => `<option value="${escapeHtml(t.id)}" ${t.id === state.onlineCircuit ? 'selected' : ''}>${escapeHtml(t.shortName || t.name)}</option>`)
+      .join('');
+    const roomsHtml = state.onlineRoomsList.length
+      ? state.onlineRoomsList.map((r) => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:#141b28;border:1px solid rgba(255,255,255,0.1);border-radius:10px;padding:8px 10px;margin-bottom:6px;font-size:12px">
+            <div>
+              <strong>${escapeHtml(r.code)}</strong> · ${escapeHtml(r.circuitId)} · ${r.mode === 'practice' ? 'Libre' : 'Carrera'} (${r.playerCount})
+            </div>
+            <button type="button" class="apex-btn apex-btn-green" style="padding:5px 10px;font-size:11px" data-join-code="${escapeHtml(r.code)}">UNIRSE</button>
+          </div>
+        `).join('')
+      : `<div style="font-size:12px;color:#64748b">No hay salas activas. ¡Crea la primera ahora mismo!</div>`;
+
+    const activeRoomHtml = state.onlineRoom
+      ? `
+        <div style="background:rgba(22,163,74,0.12);border:1px solid rgba(74,222,128,0.45);border-radius:12px;padding:12px;margin-bottom:14px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+            <div>
+              <div style="font-weight:800;font-size:15px">SALA ${escapeHtml(state.onlineRoom.code)}</div>
+              <div style="font-size:12px;color:#cbd5e1">Pista: <strong>${escapeHtml(state.onlineRoom.circuitId)}</strong> · Modo: <strong>${state.onlineRoom.mode === 'practice' ? 'Entrenamiento Libre' : 'Carrera Online'}</strong></div>
+            </div>
+            <button type="button" class="apex-tool-btn" id="apex-o-leave">Salir</button>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">
+            ${(state.onlineRoom.players || []).map((p) => `<span style="background:#0d121d;border:1px solid ${p.voiceEnabled ? 'rgba(74,222,128,0.5)' : 'rgba(255,255,255,0.14)'};border-radius:8px;padding:4px 8px;font-size:11px">${p.voiceEnabled ? '🎙️ ' : ''}${escapeHtml(p.name)}${p.isHost ? ' (Host)' : ''}</span>`).join('')}
+          </div>
+          <div class="apex-voice-bar">
+            <div style="font-size:12px;color:#e2e8f0">
+              <strong>Chat de voz</strong>
+              <span style="display:block;font-size:10.5px;color:#94a3b8">${!state.voiceActive ? 'Desactivado' : state.voiceMuted ? 'Conectado (micrófono silenciado)' : 'Conectado (hablando en vivo)'}</span>
+            </div>
+            <div style="display:flex;gap:6px;flex-shrink:0">
+              ${!state.voiceActive
+                ? `<button type="button" class="apex-btn apex-btn-green" id="apex-o-voice-on" style="padding:6px 12px;font-size:11px">🎤 ACTIVAR VOZ</button>`
+                : `<button type="button" class="apex-tool-btn" id="apex-o-voice-mute">${state.voiceMuted ? 'Activar mic' : 'Silenciar'}</button>
+                   <button type="button" class="apex-tool-btn" id="apex-o-voice-off" style="color:#fca5a5;border-color:rgba(248,113,113,0.4)">Salir voz</button>`}
+            </div>
+          </div>
+          ${state.onlineRoom.mode === 'practice' || state.onlineRoom.hostId === state.wsId
+            ? `<button type="button" class="apex-btn apex-btn-primary" id="apex-o-start" style="width:100%;padding:10px;font-size:14px">
+                ${state.onlineRoom.mode === 'practice' ? 'ENTRAR A ENTRENAMIENTO LIBRE' : 'INICIAR CARRERA ONLINE'}
+              </button>`
+            : `<div style="text-align:center;font-size:12px;color:#cbd5e1;padding:8px;background:#0d121d;border-radius:8px;border:1px solid rgba(255,255,255,0.1)">Esperando a que el anfitrión inicie la carrera...</div>`}
+        </div>
+      `
+      : '';
+
+    bd.innerHTML = `
+      <div class="apex-modal apex-font-sans" style="max-width:560px">
+        <div class="apex-modal-hdr">
+          <div>
+            <div class="apex-font-display" style="font-size:21px;font-weight:700;color:#4ade80">MODO ONLINE</div>
+            <div style="font-size:11px;color:#94a3b8">Piloto: ${escapeHtml(state.pilotName)} · Con chat de voz en vivo</div>
+          </div>
+          <button type="button" class="apex-tool-btn" id="apex-m-close">Cerrar</button>
+        </div>
+
+        ${activeRoomHtml}
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+          <div>
+            <label style="font-size:11px;color:#94a3b8;font-weight:700">PISTA</label>
+            <select id="apex-o-track" class="apex-input" style="margin-top:4px">${trackOptions}</select>
+          </div>
+          <div>
+            <label style="font-size:11px;color:#94a3b8;font-weight:700">MODALIDAD</label>
+            <select id="apex-o-mode" class="apex-input" style="margin-top:4px">
+              <option value="practice" ${state.onlineMode === 'practice' ? 'selected' : ''}>Entrenamiento libre</option>
+              <option value="race" ${state.onlineMode === 'race' ? 'selected' : ''}>Carrera online</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:8px;margin-bottom:14px">
+          <input id="apex-o-code" class="apex-input" value="${escapeHtml(state.onlineRoomCode)}" maxlength="12" placeholder="Código de sala (ej. PUBLICA)" />
+          <button type="button" class="apex-btn apex-btn-green" id="apex-o-join" style="white-space:nowrap;padding:10px 18px">CREAR / ENTRAR</button>
+        </div>
+
+        <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:10px">
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#94a3b8;margin-bottom:6px">Salas activas</div>
+          ${roomsHtml}
+        </div>
+      </div>
+    `;
+
+    bd.querySelector('#apex-m-close').onclick = closeModal;
+    const voiceOnBtn = bd.querySelector('#apex-o-voice-on');
+    if (voiceOnBtn) voiceOnBtn.onclick = enableVoiceChat;
+    const voiceMuteBtn = bd.querySelector('#apex-o-voice-mute');
+    if (voiceMuteBtn) voiceMuteBtn.onclick = toggleVoiceMute;
+    const voiceOffBtn = bd.querySelector('#apex-o-voice-off');
+    if (voiceOffBtn) voiceOffBtn.onclick = () => disableVoiceChat(false);
+    const leaveBtn = bd.querySelector('#apex-o-leave');
+    if (leaveBtn) {
+      leaveBtn.onclick = () => {
+        disableVoiceChat(true);
+        if (state.ws?.readyState === 1) state.ws.send(JSON.stringify({ type: 'leave' }));
+        state.onlineRoom = null;
+        refreshTopBar();
+        renderOnlineModal(bd);
+      };
+    }
+    const startBtn = bd.querySelector('#apex-o-start');
+    if (startBtn) {
+      startBtn.onclick = () => {
+        if (state.ws?.readyState === 1) {
+          state.ws.send(JSON.stringify({ type: 'start_session' }));
+        } else {
+          showToast('Sin conexión al servidor online. Reintenta.');
+        }
+      };
+    }
+    bd.querySelector('#apex-o-join').onclick = () => {
+      state.onlineCircuit = bd.querySelector('#apex-o-track').value;
+      state.onlineMode = bd.querySelector('#apex-o-mode').value;
+      state.onlineRoomCode = bd.querySelector('#apex-o-code').value.trim().toUpperCase() || 'PUBLICA';
+      const ws = ensureWs();
+      const sendJoin = () => ws.send(JSON.stringify({
+        type: 'join',
+        roomCode: state.onlineRoomCode,
+        circuitId: state.onlineCircuit,
+        mode: state.onlineMode,
+        pilotName: state.pilotName,
+      }));
+      if (ws.readyState === 1) sendJoin();
+      else ws.addEventListener('open', sendJoin, { once: true });
+    };
+    bd.querySelectorAll('[data-join-code]').forEach((b) => {
+      b.onclick = () => {
+        const code = b.getAttribute('data-join-code');
+        state.onlineRoomCode = code;
+        const ws = ensureWs();
+        const sendJoin = () => ws.send(JSON.stringify({
+          type: 'join',
+          roomCode: code,
+          pilotName: state.pilotName,
+        }));
+        if (ws.readyState === 1) sendJoin();
+        else ws.addEventListener('open', sendJoin, { once: true });
+      };
+    });
+  }
+
+  // Realistic Pit-Wall Team Radio Narration (natural Spanish voices + subtle radio chirp)
+  function getRadioAudioCtx() {
+    if (state.radioAudioCtx) return state.radioAudioCtx;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    try {
+      state.radioAudioCtx = new AC();
+    } catch {
+      return null;
+    }
+    return state.radioAudioCtx;
+  }
+
+  function playRadioChirp(kind = 'open') {
+    try {
+      const eng = getEngine();
+      if (eng?.audio?.muted) return;
+      const ctx = getRadioAudioCtx();
+      if (!ctx) return;
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      const now = ctx.currentTime;
+
+      // Subtle bandpass radio static squelch
+      const len = Math.floor(ctx.sampleRate * (kind === 'open' ? 0.08 : 0.065));
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      }
+      const noise = ctx.createBufferSource();
+      noise.buffer = buf;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = kind === 'open' ? 1900 : 1400;
+      filter.Q.value = 3.2;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.055, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + (kind === 'open' ? 0.08 : 0.065));
+      noise.connect(filter);
+      filter.connect(ng);
+      ng.connect(ctx.destination);
+      noise.start(now);
+
+      // Soft motorsport pit-radio tone beep
+      const osc = ctx.createOscillator();
+      const og = ctx.createGain();
+      osc.type = 'triangle';
+      if (kind === 'open') {
+        osc.frequency.setValueAtTime(1180, now);
+        osc.frequency.setValueAtTime(1480, now + 0.045);
+      } else {
+        osc.frequency.setValueAtTime(980, now);
+      }
+      og.gain.setValueAtTime(0.04, now);
+      og.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+      osc.connect(og);
+      og.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.09);
+    } catch {}
+  }
+
+  function pickNaturalSpanishVoice() {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+    const voices = window.speechSynthesis.getVoices() || [];
+    const es = voices.filter((v) => /^es/i.test(v.lang || ''));
+    if (!es.length) return null;
+    const score = (v) => {
+      let s = 0;
+      const n = String(v.name || '').toLowerCase();
+      const l = String(v.lang || '').toLowerCase();
+      if (/natural|neural|online|premium|enhanced|wavenet|multilingual/i.test(n)) s += 55;
+      if (/google|microsoft|paulina|m[oó]nica|jorge|diego|sabina|helena|dalia|alonso|camila|luc[ií]a|mateo|valentina|carlos|sof[ií]a|juan/i.test(n)) s += 24;
+      if (v.localService === false) s += 14;
+      if (/es[-_](mx|es|us|co|ar|cl)/i.test(l)) s += 8;
+      if (/espeak|festival|compact|pico|flite/i.test(n)) s -= 60;
+      return s;
+    };
+    es.sort((a, b) => score(b) - score(a));
+    return es[0];
+  }
+
+  function buildPitRadioBanner() {
+    const old = document.getElementById('apex-pit-radio');
+    if (old) old.remove();
+  }
+
+  function showPitRadio() {
+    // Subtitles disabled per user request; audio narration stays active.
+  }
+
+  window.__APEX_SHOW_RADIO__ = () => {};
+
+  function firstPilotWord() {
+    const clean = String(state.pilotName || 'piloto').trim().split(/\s+/)[0];
+    return clean && clean.length >= 2 ? clean : 'piloto';
+  }
+
+  function pickLine(list) {
+    if (!list.length) return '';
+    const filtered = list.filter((l) => l !== state.radioLastLine);
+    const pool = filtered.length ? filtered : list;
+    const chosen = pool[Math.floor(Math.random() * pool.length)];
+    state.radioLastLine = chosen;
+    return chosen.replace(/\{n\}/g, firstPilotWord());
+  }
+
+  function speakPitCrew(rawLine, priority = false) {
+    const line = String(rawLine || '').trim();
+    if (!line) return;
+    const eng = getEngine();
+    if (eng?.audio?.muted) return;
+    const now = Date.now();
+    if (!priority && now - state.radioLastAt < 7500) return;
+
+    state.radioLastAt = now;
+    playRadioChirp('open');
+
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      if (priority) window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(line);
+      const voice = pickNaturalSpanishVoice();
+      if (voice) {
+        u.voice = voice;
+        u.lang = voice.lang || 'es-MX';
+      } else {
+        u.lang = 'es-MX';
+      }
+      // Subtle human variation in pacing and tone so it never feels robotic
+      u.rate = 0.97 + Math.random() * 0.08;
+      u.pitch = 0.95 + Math.random() * 0.09;
+      u.volume = 0.95;
+      u.onend = () => playRadioChirp('close');
+      setTimeout(() => {
+        try { window.speechSynthesis.speak(u); } catch {}
+      }, 95);
+    } catch {}
+  }
+
+  const RADIO_LINES = {
+    start: [
+      '¡Vamos {n}! Confía en tu frenada y sal con todo.',
+      '¡Pista libre, {n}! El equipo está contigo, a por el mejor ritmo.',
+      '¡Cabeza fría en la primera curva, {n}! Tienes ritmo de sobra.',
+    ],
+    overtake: [
+      '¡Eso es, {n}! ¡Adelantamiento limpio, sigue apretando!',
+      '¡Brutal maniobra! Una posición más, mantén la concentración.',
+      '¡Qué pasada, {n}! Así se corre desde el muro de pits.',
+    ],
+    lostPos: [
+      'Tranquilo {n}, no pierdas la calma. Busca el rebufo y vuelve a atacar.',
+      'Sin presión, todavía tienes vueltas para recuperarla. Cabeza arriba.',
+      'Respira y limpia tu trazada. Lo alcanzas en la próxima frenada.',
+    ],
+    offTrack: [
+      'Con calma al volver al asfalto, {n}. Cuidamos las gomas y seguimos.',
+      'No pasa nada, {n}, todos tenemos una salida. Vuelve a tu ritmo.',
+      'Ojos arriba y suave con el acelerador al regresar a pista.',
+    ],
+    bestLap: [
+      '¡Vuelta rápida personal, {n}! El kart va volando, sigue así.',
+      '¡Mejor marca! Qué precisión en las curvas, nos encanta desde pits.',
+      '¡Excelente vuelta, {n}! Estás sacando todo el potencial del motor.',
+    ],
+    finalLap: [
+      '¡Última vuelta, {n}! Déjalo todo en cada curva, la meta te espera.',
+      '¡Vuelta final! Concentración máxima, {n}, vamos a cerrar fuerte.',
+      '¡Última vuelta! El equipo en el muro está de pie contigo.',
+    ],
+    leader: [
+      '¡Vas primero, {n}! Controla el ritmo y defiende el interior.',
+      'Liderando la carrera. Preciso en el vértice, la victoria está cerca.',
+    ],
+    finishWin: [
+      '¡Bandera a cuadros! ¡Sí, {n}! ¡Qué victoria tan enorme para el equipo!',
+      '¡Ganaste, {n}! Una carrera impecable de principio a fin. ¡Enorme!',
+    ],
+    finishPodium: [
+      '¡Bandera a cuadros, {n}! ¡Gran podio, te lo merecías!',
+      '¡Final sólido, {n}! Excelente ritmo, todo el equipo te aplaude.',
+    ],
+    finishOther: [
+      'Buena carrera, {n}. Gran esfuerzo hasta la bandera a cuadros.',
+      'Bien luchado, {n}. En la próxima salimos todavía más fuertes.',
+    ],
+    motivate: [
+      'Te escuchamos perfecto, {n}. Mantén los ojos en el ápice, vas muy bien.',
+      '¡Excelente ritmo, {n}! Frena un metro más tarde y ganas tiempo limpio.',
+      'El kart se ve estable en pantalla. Confía en el agarre y empuja.',
+      'Desde pits te vemos sólido, {n}. Cada vuelta eres más fino.',
+      'Respira hondo en la recta, {n}, y ataca cada curva con decisión.',
+      'No mires atrás, {n}, mira el próximo vértice. ¡Tú puedes!',
+      'Estamos marcando buenos parciales. Sigue con esa misma concentración.',
+      '¡Ánimo, {n}! La constancia gana carreras, mantén las manos suaves.',
+    ],
+  };
+
+  function getPlayerRacePosition(eng) {
+    const karts = eng?.karts;
+    if (!Array.isArray(karts) || !karts.length) return 1;
+    const sorted = [...karts].sort((a, b) => (b.state?.totalProgress || 0) - (a.state?.totalProgress || 0));
+    const idx = sorted.findIndex((k) => k.state?.isPlayer);
+    return idx >= 0 ? idx + 1 : 1;
+  }
+
+  function updatePitRadio(eng, inRace) {
+    if (!eng) return;
+    const phase = eng.phase || '';
+    const prevPhase = state.radioPrevPhase;
+    state.radioPrevPhase = phase;
+
+    if (phase === 'finished' && prevPhase === 'racing') {
+      const pos = getPlayerRacePosition(eng);
+      const isPractice = eng.settings?.mode === 'timeTrial';
+      if (isPractice) {
+        speakPitCrew(pickLine(RADIO_LINES.finishPodium), true);
+      } else if (pos === 1) {
+        speakPitCrew(pickLine(RADIO_LINES.finishWin), true);
+      } else if (pos <= 3) {
+        speakPitCrew(pickLine(RADIO_LINES.finishPodium), true);
+      } else {
+        speakPitCrew(pickLine(RADIO_LINES.finishOther), true);
+      }
+      return;
+    }
+
+    if (!inRace) {
+      state.radioOffTrackSince = 0;
+      return;
+    }
+
+    const player = eng.getPlayerEntity?.();
+    const st = player?.state;
+    if (!st) return;
+
+    const now = Date.now();
+    const pos = getPlayerRacePosition(eng);
+    const lap = st.lap || 1;
+    const totalLaps = eng.settings?.laps || 3;
+    const best = Number(st.bestLapMs) || 0;
+    const isPractice = eng.settings?.mode === 'timeTrial';
+
+    if (phase === 'racing' && prevPhase !== 'racing') {
+      state.radioPrevPos = pos;
+      state.radioPrevLap = lap;
+      state.radioPrevBest = best;
+      state.radioFinalLapSpoken = false;
+      state.radioNextIntervalMs = 22000 + Math.floor(Math.random() * 10000);
+      state.radioLastAt = now - 2000;
+      speakPitCrew(pickLine(RADIO_LINES.start), true);
+      return;
+    }
+
+    if (phase !== 'racing') return;
+
+    // Personal best lap
+    if (best > 0 && best !== state.radioPrevBest && state.radioPrevBest >= 0) {
+      const improved = state.radioPrevBest === 0 || best < state.radioPrevBest;
+      state.radioPrevBest = best;
+      if (improved && lap > 1) {
+        speakPitCrew(pickLine(RADIO_LINES.bestLap), false);
+        return;
+      }
+    }
+
+    // Final lap
+    if (!isPractice && lap === totalLaps && totalLaps > 1 && !state.radioFinalLapSpoken && lap !== state.radioPrevLap) {
+      state.radioFinalLapSpoken = true;
+      state.radioPrevLap = lap;
+      speakPitCrew(pickLine(RADIO_LINES.finalLap), true);
+      return;
+    }
+    state.radioPrevLap = lap;
+
+    // Overtake / lost position (only in race mode with >= 2 karts)
+    if (!isPractice && (eng.karts?.length || 0) >= 2 && state.radioPrevPos > 0 && pos !== state.radioPrevPos) {
+      const gained = pos < state.radioPrevPos;
+      state.radioPrevPos = pos;
+      if (gained && pos === 1) {
+        speakPitCrew(pickLine(RADIO_LINES.leader), false);
+      } else {
+        speakPitCrew(pickLine(gained ? RADIO_LINES.overtake : RADIO_LINES.lostPos), false);
+      }
+      return;
+    }
+    state.radioPrevPos = pos;
+
+    // Off-track gentle coaching
+    if (st.surface && st.surface !== 'asphalt' && st.surface !== 'kerb') {
+      if (!state.radioOffTrackSince) state.radioOffTrackSince = now;
+      else if (now - state.radioOffTrackSince > 2200) {
+        state.radioOffTrackSince = now + 8000;
+        speakPitCrew(pickLine(RADIO_LINES.offTrack), false);
+        return;
+      }
+    } else {
+      state.radioOffTrackSince = 0;
+    }
+
+    // Periodic motivational check-ins from the pit wall
+    if (now - state.radioLastAt >= state.radioNextIntervalMs) {
+      state.radioNextIntervalMs = 24000 + Math.floor(Math.random() * 12000);
+      speakPitCrew(pickLine(RADIO_LINES.motivate), false);
+    }
+  }
+
+  // Loop watching engine phase to show/hide dynamic racing controls, online mic toggle, and pit radio
+  function startPhaseLoop() {
+    setInterval(() => {
+      updateLandscapeGate();
+      const eng = getEngine();
+      const hud = document.getElementById('apex-drive-hud');
+      const micBtn = document.getElementById('apex-online-mic-btn');
+      const welcome = document.getElementById('pantalla-usuario');
+      const welcomeOpen = welcome && welcome.style.display !== 'none';
+      if (!hud) return;
+      const inRace = !isPortrait() && eng && (eng.phase === 'racing' || eng.phase === 'countdown') && !welcomeOpen && !state.openModal;
+      hud.classList.toggle('visible', !!inRace);
+      if (micBtn) {
+        const showMic = !!inRace && Boolean(eng?.isOnlineRace && state.onlineRoom);
+        micBtn.classList.toggle('visible', showMic);
+      }
+      if (!inRace && eng?.touchControls) {
+        eng.touchControls.left = false;
+        eng.touchControls.right = false;
+        eng.touchControls.throttle = false;
+        eng.touchControls.brake = false;
+        eng.touchControls.steerAnalog = 0;
+      }
+      updatePitRadio(eng, inRace);
+    }, 180);
+  }
+
+  function onAuthChanged(evt) {
+    const d = evt?.detail || {};
+    state.googleReady = Boolean(d.ready);
+    state.googleAvailable = d.available !== false;
+    state.googleUser = d.user || null;
+    state.googleProfile = d.profile || null;
+    state.googleCircuitRecords = d.circuitRecords || {};
+    state.googleHistory = d.history || [];
+
+    if (state.googleUser && state.googleProfile) {
+      const mergedName = (state.googleProfile.displayName || state.googleUser.displayName || state.pilotName).slice(0, 18);
+      syncPilotToEngine(mergedName);
+      const inp = document.getElementById('apex-pilot-input');
+      if (inp) inp.value = mergedName;
+      state.records = {
+        name: mergedName,
+        races: state.googleProfile.races || 0,
+        wins: state.googleProfile.wins || 0,
+        bestLapMs: state.googleProfile.bestLapMs > 0 ? state.googleProfile.bestLapMs : null,
+        bestByCircuit: { ...state.googleCircuitRecords },
+      };
+      localStorage.setItem(STORAGE_RECORDS, JSON.stringify(state.records));
+    }
+    updateHomeStats();
+    renderGoogleSlot();
+    refreshTopBar();
+  }
+
+  // Boot
+  function init() {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.getVoices();
+        window.speechSynthesis.addEventListener?.('voiceschanged', () => {
+          pickNaturalSpanishVoice();
+        });
+      } catch {}
+    }
+    window.addEventListener('apex:auth-changed', onAuthChanged);
+    window.addEventListener('resize', updateLandscapeGate);
+    window.addEventListener('orientationchange', updateLandscapeGate);
+    if (screen.orientation && screen.orientation.addEventListener) {
+      screen.orientation.addEventListener('change', updateLandscapeGate);
+    }
+    injectStyles();
+    buildLandscapeGate();
+    buildHomeScreen();
+    buildTopBar();
+    buildDriveHud();
+    buildPitRadioBanner();
+    buildOnlineMicButton();
+    startPhaseLoop();
+    loadPilotRecords(state.pilotName);
+    loadCustomTracks();
+    // Wait briefly for React engine mount so custom tracks register inside s2/e2
+    const retryTracks = setInterval(() => {
+      if (window.__APEX_TRACK_API__) {
+        loadCustomTracks();
+        clearInterval(retryTracks);
+      }
+    }, 250);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

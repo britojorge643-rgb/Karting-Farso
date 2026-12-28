@@ -1,0 +1,358 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCircuitId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 48 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHexColor(c) {
+      return c is string && c.size() == 7 && c.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'displayName',
+          'email',
+          'photoURL',
+          'races',
+          'wins',
+          'bestLapMs',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'displayName',
+          'email',
+          'photoURL',
+          'races',
+          'wins',
+          'bestLapMs',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == request.auth.uid && data.ownerId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 && data.email == request.auth.token.email &&
+        data.photoURL is string && data.photoURL.size() <= 500 &&
+        data.races is int && data.races >= 0 && data.races <= 100000 &&
+        data.wins is int && data.wins >= 0 && data.wins <= 100000 && data.wins <= data.races &&
+        data.bestLapMs is int && data.bestLapMs >= 0 && data.bestLapMs <= 600000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRaceRecord(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'circuitId',
+          'mode',
+          'position',
+          'lapMs',
+          'isRace',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'circuitId',
+          'mode',
+          'position',
+          'lapMs',
+          'isRace',
+          'createdAt'
+        ]) &&
+        data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == request.auth.uid && data.ownerId == userId &&
+        isValidCircuitId(data.circuitId) &&
+        data.mode is string && data.mode in ['race', 'practice'] &&
+        data.position is int && data.position >= 0 && data.position <= 30 &&
+        data.lapMs is int && data.lapMs >= 0 && data.lapMs <= 600000 &&
+        data.isRace is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCircuitRecord(data, userId, circuitId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'circuitId',
+          'bestLapMs',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'circuitId',
+          'bestLapMs',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == request.auth.uid && data.ownerId == userId &&
+        isValidCircuitId(data.circuitId) && data.circuitId == circuitId &&
+        data.bestLapMs is int && data.bestLapMs >= 5000 && data.bestLapMs <= 600000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLegacyProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'completedCircuits',
+          'credits',
+          'engineLevel',
+          'tiresLevel',
+          'brakesLevel',
+          'chassisLevel',
+          'customPrimary',
+          'customSecondary',
+          'customAccent',
+          'customNumber',
+          'onlineWins',
+          'totalRaces',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'completedCircuits',
+          'credits',
+          'engineLevel',
+          'tiresLevel',
+          'brakesLevel',
+          'chassisLevel',
+          'customPrimary',
+          'customSecondary',
+          'customAccent',
+          'customNumber',
+          'onlineWins',
+          'totalRaces',
+          'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() <= 128 && data.uid == request.auth.uid && data.uid == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 28 &&
+        data.completedCircuits is list && data.completedCircuits.size() <= 10 &&
+        (data.completedCircuits.size() == 0 || data.completedCircuits[0] is string) &&
+        data.credits is int && data.credits >= 0 && data.credits <= 1000000 &&
+        data.engineLevel is int && data.engineLevel >= 1 && data.engineLevel <= 5 &&
+        data.tiresLevel is int && data.tiresLevel >= 1 && data.tiresLevel <= 5 &&
+        data.brakesLevel is int && data.brakesLevel >= 1 && data.brakesLevel <= 5 &&
+        data.chassisLevel is int && data.chassisLevel >= 1 && data.chassisLevel <= 5 &&
+        isValidHexColor(data.customPrimary) &&
+        isValidHexColor(data.customSecondary) &&
+        isValidHexColor(data.customAccent) &&
+        data.customNumber is string && data.customNumber.size() >= 1 && data.customNumber.size() <= 2 &&
+        data.onlineWins is int && data.onlineWins >= 0 && data.onlineWins <= 100000 &&
+        data.totalRaces is int && data.totalRaces >= 0 && data.totalRaces <= 100000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data, entryId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'circuitId',
+          'liveryId',
+          'kartNumber',
+          'bestLapMs',
+          'mode',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'circuitId',
+          'liveryId',
+          'kartNumber',
+          'bestLapMs',
+          'mode',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() <= 128 && data.uid == request.auth.uid &&
+        isValidCircuitId(data.circuitId) &&
+        entryId == data.circuitId + '_' + request.auth.uid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 28 &&
+        data.liveryId is string && data.liveryId in ['scuderia', 'birel', 'tony', 'papaya', 'custom'] &&
+        data.kartNumber is string && data.kartNumber.size() >= 1 && data.kartNumber.size() <= 2 &&
+        data.bestLapMs is int && data.bestLapMs >= 10000 && data.bestLapMs <= 600000 &&
+        data.mode is string && data.mode in ['race', 'timeTrial', 'story', 'online'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    // 1. Private pilot account & stats (strict PII isolation)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidUserProfile(incoming(), userId) &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().races >= existing().races &&
+        incoming().wins >= existing().wins &&
+        (existing().bestLapMs == 0 || (incoming().bestLapMs > 0 && incoming().bestLapMs <= existing().bestLapMs)) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'photoURL',
+          'races',
+          'wins',
+          'bestLapMs',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      match /races/{raceId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(raceId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(raceId) &&
+          isValidRaceRecord(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          parentUserExists(userId);
+
+        allow update, delete: if false;
+      }
+
+      match /circuitRecords/{circuitId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidCircuitId(circuitId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidCircuitId(circuitId) &&
+          isValidCircuitRecord(incoming(), userId, circuitId) &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if isSignedIn() &&
+          isValidCircuitRecord(incoming(), userId, circuitId) &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidCircuitId(circuitId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().circuitId == existing().circuitId &&
+          incoming().updatedAt == request.time &&
+          incoming().bestLapMs < existing().bestLapMs &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['bestLapMs', 'updatedAt']);
+
+        allow delete: if false;
+      }
+    }
+
+    // 2. React app progress profile (no PII)
+    match /userProfiles/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidLegacyProfile(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidLegacyProfile(incoming(), userId) &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'completedCircuits',
+          'credits',
+          'engineLevel',
+          'tiresLevel',
+          'brakesLevel',
+          'chassisLevel',
+          'customPrimary',
+          'customSecondary',
+          'customAccent',
+          'customNumber',
+          'onlineWins',
+          'totalRaces',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // 3. Global leaderboard (public non-PII lap records for signed-in players)
+    match /leaderboard/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId);
+      allow list: if isSignedIn() && resource.data.bestLapMs >= 10000;
+
+      allow create: if isSignedIn() &&
+        isValidId(entryId) &&
+        isValidLeaderboardEntry(incoming(), entryId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidLeaderboardEntry(incoming(), entryId) &&
+        isValidId(entryId) &&
+        incoming().uid == existing().uid &&
+        incoming().circuitId == existing().circuitId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().bestLapMs < existing().bestLapMs &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'liveryId',
+          'kartNumber',
+          'bestLapMs',
+          'mode',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // 4. Optional app config (read-only for signed-in users)
+    match /appConfig/{configId} {
+      allow get: if isSignedIn() && isValidId(configId);
+      allow list, write: if false;
+    }
+  }
+}

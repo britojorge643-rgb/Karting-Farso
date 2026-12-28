@@ -1,0 +1,462 @@
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+} from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
+import {
+  getFirestore,
+  doc,
+  getDoc,
+  getDocFromServer,
+  setDoc,
+  updateDoc,
+  addDoc,
+  collection,
+  query,
+  where,
+  orderBy,
+  limit,
+  getDocs,
+  serverTimestamp,
+} from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js';
+
+const OperationType = {
+  CREATE: 'create',
+  UPDATE: 'update',
+  DELETE: 'delete',
+  LIST: 'list',
+  GET: 'get',
+  WRITE: 'write',
+};
+
+let app = null;
+let auth = null;
+let db = null;
+let googleProvider = null;
+let currentUser = null;
+let profileData = null;
+let circuitRecords = {};
+let raceHistory = [];
+let authReady = false;
+let initFailed = false;
+
+const ID_REGEX = /^[a-zA-Z0-9_\-]+$/;
+
+function sanitizeCircuitId(raw) {
+  const clean = String(raw || 'valencia')
+    .replace(/[^a-zA-Z0-9_\-]/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return clean && ID_REGEX.test(clean) ? clean : 'valencia';
+}
+
+function sanitizeDisplayName(raw, fallback = 'Piloto') {
+  const clean = String(raw || '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+    .slice(0, 60);
+  return clean || fallback;
+}
+
+function sanitizePhotoUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (!/^https?:\/\//i.test(s)) return '';
+  return s.slice(0, 500);
+}
+
+function clampInt(val, min, max, fallback = 0) {
+  const n = Math.round(Number(val));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function handleFirestoreError(error, operationType, path) {
+  const errInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth?.currentUser?.uid ?? null,
+      email: auth?.currentUser?.email ?? null,
+      emailVerified: auth?.currentUser?.emailVerified ?? null,
+      isAnonymous: auth?.currentUser?.isAnonymous ?? null,
+      tenantId: auth?.currentUser?.tenantId ?? null,
+      providerInfo:
+        auth?.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+function emitAuthChanged() {
+  window.dispatchEvent(
+    new CustomEvent('apex:auth-changed', {
+      detail: {
+        ready: authReady,
+        available: !initFailed && Boolean(auth && db),
+        user: currentUser
+          ? {
+              uid: currentUser.uid,
+              displayName: currentUser.displayName || '',
+              email: currentUser.email || '',
+              photoURL: currentUser.photoURL || '',
+              emailVerified: Boolean(currentUser.emailVerified),
+            }
+          : null,
+        profile: profileData,
+        circuitRecords: { ...circuitRecords },
+        history: [...raceHistory],
+      },
+    })
+  );
+}
+
+async function testConnection() {
+  if (!db) return;
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
+async function ensureUserProfile(user, localSeed) {
+  if (!db || !user || !user.emailVerified) return null;
+  const userPath = `users/${user.uid}`;
+  const ref = doc(db, 'users', user.uid);
+  let snap;
+  try {
+    snap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, userPath);
+  }
+
+  const desiredName = sanitizeDisplayName(
+    user.displayName || localSeed?.name || user.email?.split('@')[0],
+    'Piloto'
+  );
+  const desiredPhoto = sanitizePhotoUrl(user.photoURL);
+
+  if (!snap.exists()) {
+    const seedRaces = clampInt(localSeed?.races, 0, 100000, 0);
+    const seedWins = Math.min(seedRaces, clampInt(localSeed?.wins, 0, 100000, 0));
+    const seedBest = clampInt(localSeed?.bestLapMs, 0, 600000, 0);
+    const newDoc = {
+      ownerId: user.uid,
+      displayName: desiredName,
+      email: String(user.email || '').slice(0, 120),
+      photoURL: desiredPhoto,
+      races: seedRaces,
+      wins: seedWins,
+      bestLapMs: seedBest >= 5000 ? seedBest : 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(ref, newDoc);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, userPath);
+    }
+    return {
+      ...newDoc,
+      bestByCircuit: {},
+    };
+  }
+
+  const existing = snap.data();
+  return {
+    ownerId: existing.ownerId,
+    displayName: existing.displayName || desiredName,
+    email: existing.email || user.email || '',
+    photoURL: existing.photoURL || desiredPhoto,
+    races: clampInt(existing.races, 0, 100000, 0),
+    wins: clampInt(existing.wins, 0, 100000, 0),
+    bestLapMs: clampInt(existing.bestLapMs, 0, 600000, 0),
+    bestByCircuit: {},
+  };
+}
+
+async function fetchCircuitRecords(uid) {
+  if (!db || !uid) return {};
+  const path = `users/${uid}/circuitRecords`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'circuitRecords'),
+      where('ownerId', '==', uid),
+      limit(30)
+    );
+    const snap = await getDocs(q);
+    const map = {};
+    snap.forEach((d) => {
+      const data = d.data();
+      if (data && typeof data.circuitId === 'string' && Number.isFinite(data.bestLapMs)) {
+        map[data.circuitId] = data.bestLapMs;
+      }
+    });
+    return map;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+async function fetchRaceHistory(uid) {
+  if (!db || !uid) return [];
+  const path = `users/${uid}/races`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'races'),
+      where('ownerId', '==', uid),
+      limit(25)
+    );
+    const snap = await getDocs(q);
+    const list = [];
+    snap.forEach((d) => {
+      const data = d.data();
+      list.push({
+        id: d.id,
+        circuitId: data.circuitId || 'valencia',
+        mode: data.mode || 'race',
+        position: clampInt(data.position, 0, 30, 0),
+        lapMs: clampInt(data.lapMs, 0, 600000, 0),
+        isRace: Boolean(data.isRace),
+        createdAtMs: data.createdAt?.toMillis ? data.createdAt.toMillis() : Date.now(),
+      });
+    });
+    list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+    return list.slice(0, 20);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+async function syncSignedInUser(user, localSeed) {
+  if (!user) {
+    profileData = null;
+    circuitRecords = {};
+    raceHistory = [];
+    emitAuthChanged();
+    return;
+  }
+  const prof = await ensureUserProfile(user, localSeed);
+  if (prof) {
+    profileData = prof;
+    const [recs, hist] = await Promise.all([
+      fetchCircuitRecords(user.uid).catch(() => ({})),
+      fetchRaceHistory(user.uid).catch(() => []),
+    ]);
+    circuitRecords = recs || {};
+    raceHistory = hist || [];
+    profileData.bestByCircuit = { ...circuitRecords };
+  }
+  emitAuthChanged();
+}
+
+async function signInWithGoogle(localSeed) {
+  if (!auth || !googleProvider) {
+    throw new Error('Firebase no está disponible en este momento.');
+  }
+  const cred = await signInWithPopup(auth, googleProvider);
+  if (cred?.user) {
+    currentUser = cred.user;
+    await syncSignedInUser(cred.user, localSeed);
+  }
+  return currentUser;
+}
+
+async function signOutGoogle() {
+  if (!auth) return;
+  await signOut(auth);
+  currentUser = null;
+  profileData = null;
+  circuitRecords = {};
+  raceHistory = [];
+  emitAuthChanged();
+}
+
+async function saveRaceRecord({ circuitId, mode, lapMs, position, isRace }) {
+  if (!db || !currentUser || !currentUser.emailVerified) return null;
+  const uid = currentUser.uid;
+  const safeCircuit = sanitizeCircuitId(circuitId);
+  const safeMode = mode === 'practice' ? 'practice' : 'race';
+  const safePos = clampInt(position, 0, 30, 0);
+  const rawLap = Number(lapMs);
+  const safeLap = Number.isFinite(rawLap) && rawLap >= 5000 && rawLap <= 600000 ? Math.round(rawLap) : 0;
+  const raceFlag = Boolean(isRace);
+
+  if (!profileData) {
+    profileData = await ensureUserProfile(currentUser, null);
+  }
+  if (!profileData) return null;
+
+  // 1. Update aggregate profile stats (monotonic)
+  const nextRaces = clampInt((profileData.races || 0) + (raceFlag ? 1 : 0), 0, 100000, 0);
+  const nextWins = Math.min(
+    nextRaces,
+    clampInt((profileData.wins || 0) + (raceFlag && safePos === 1 ? 1 : 0), 0, 100000, 0)
+  );
+  const prevBest = clampInt(profileData.bestLapMs, 0, 600000, 0);
+  let nextBest = prevBest;
+  if (safeLap >= 5000 && (prevBest === 0 || safeLap < prevBest)) {
+    nextBest = safeLap;
+  }
+
+  const shouldUpdateProfile =
+    nextRaces !== profileData.races ||
+    nextWins !== profileData.wins ||
+    nextBest !== prevBest;
+
+  if (shouldUpdateProfile) {
+    const userPath = `users/${uid}`;
+    try {
+      await updateDoc(doc(db, 'users', uid), {
+        displayName: sanitizeDisplayName(profileData.displayName || currentUser.displayName, 'Piloto'),
+        photoURL: sanitizePhotoUrl(profileData.photoURL || currentUser.photoURL),
+        races: nextRaces,
+        wins: nextWins,
+        bestLapMs: nextBest,
+        updatedAt: serverTimestamp(),
+      });
+      profileData.races = nextRaces;
+      profileData.wins = nextWins;
+      profileData.bestLapMs = nextBest;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, userPath);
+    }
+  }
+
+  // 2. Append immutable race/lap record to history subcollection
+  const racesPath = `users/${uid}/races`;
+  try {
+    const created = await addDoc(collection(db, 'users', uid, 'races'), {
+      ownerId: uid,
+      circuitId: safeCircuit,
+      mode: safeMode,
+      position: safePos,
+      lapMs: safeLap,
+      isRace: raceFlag,
+      createdAt: serverTimestamp(),
+    });
+    raceHistory.unshift({
+      id: created.id,
+      circuitId: safeCircuit,
+      mode: safeMode,
+      position: safePos,
+      lapMs: safeLap,
+      isRace: raceFlag,
+      createdAtMs: Date.now(),
+    });
+    if (raceHistory.length > 20) raceHistory.length = 20;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, racesPath);
+  }
+
+  // 3. Upsert per-circuit personal best (only if strictly faster)
+  if (safeLap >= 5000) {
+    const prevCircuit = circuitRecords[safeCircuit];
+    if (!prevCircuit || safeLap < prevCircuit) {
+      const recPath = `users/${uid}/circuitRecords/${safeCircuit}`;
+      const recRef = doc(db, 'users', uid, 'circuitRecords', safeCircuit);
+      try {
+        if (!prevCircuit) {
+          await setDoc(recRef, {
+            ownerId: uid,
+            circuitId: safeCircuit,
+            bestLapMs: safeLap,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await updateDoc(recRef, {
+            bestLapMs: safeLap,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        circuitRecords[safeCircuit] = safeLap;
+        profileData.bestByCircuit = { ...circuitRecords };
+      } catch (error) {
+        handleFirestoreError(error, prevCircuit ? OperationType.UPDATE : OperationType.CREATE, recPath);
+      }
+    }
+  }
+
+  emitAuthChanged();
+  return {
+    name: profileData.displayName,
+    races: profileData.races,
+    wins: profileData.wins,
+    bestLapMs: profileData.bestLapMs > 0 ? profileData.bestLapMs : null,
+    bestByCircuit: { ...circuitRecords },
+  };
+}
+
+async function boot() {
+  try {
+    const resp = await fetch('/firebase-applet-config.json', { cache: 'no-store' });
+    if (!resp.ok) {
+      initFailed = true;
+      authReady = true;
+      emitAuthChanged();
+      return;
+    }
+    const cfg = await resp.json();
+    if (!cfg?.apiKey || !cfg?.projectId || !cfg?.firestoreDatabaseId) {
+      initFailed = true;
+      authReady = true;
+      emitAuthChanged();
+      return;
+    }
+
+    app = initializeApp(cfg);
+    auth = getAuth(app);
+    db = getFirestore(app, cfg.firestoreDatabaseId);
+    googleProvider = new GoogleAuthProvider();
+    googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+    testConnection();
+
+    onAuthStateChanged(auth, async (user) => {
+      currentUser = user || null;
+      authReady = true;
+      try {
+        await syncSignedInUser(currentUser, null);
+      } catch (err) {
+        console.error('Auth sync failed:', err);
+        emitAuthChanged();
+      }
+    });
+  } catch (err) {
+    console.warn('Firebase init skipped:', err?.message || err);
+    initFailed = true;
+    authReady = true;
+    emitAuthChanged();
+  }
+}
+
+window.__APEX_FIREBASE__ = {
+  isReady: () => authReady,
+  isAvailable: () => !initFailed && Boolean(auth && db),
+  getUser: () => currentUser,
+  getProfile: () => profileData,
+  getCircuitRecords: () => ({ ...circuitRecords }),
+  getHistory: () => [...raceHistory],
+  signInWithGoogle,
+  signOutGoogle,
+  saveRaceRecord,
+  refreshHistory: async () => {
+    if (!currentUser) return [];
+    raceHistory = await fetchRaceHistory(currentUser.uid);
+    emitAuthChanged();
+    return raceHistory;
+  },
+};
+
+boot();

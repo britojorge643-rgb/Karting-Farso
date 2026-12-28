@@ -1,0 +1,110 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil privado del piloto autenticado con Google y estadísticas acumuladas permanentes.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "races": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "bestLapMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "displayName", "email", "photoURL", "races", "wins", "bestLapMs", "createdAt", "updatedAt"]
+    },
+    "RaceRecord": {
+      "title": "RaceRecord",
+      "description": "Registro inmutable de una carrera o vuelta rápida guardada permanentemente.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "circuitId": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mode": { "type": "string", "enum": ["race", "practice"] },
+        "position": { "type": "integer" },
+        "lapMs": { "type": "integer" },
+        "isRace": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "circuitId", "mode", "position", "lapMs", "isRace", "createdAt"]
+    },
+    "CircuitRecord": {
+      "title": "CircuitRecord",
+      "description": "Mejor vuelta histórica del piloto en un circuito específico.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "circuitId": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bestLapMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "circuitId", "bestLapMs", "updatedAt"]
+    },
+    "LegacyUserProfile": {
+      "title": "LegacyUserProfile",
+      "description": "Progreso del juego (créditos, mejoras y diseño de kart) sincronizado por propietario sin PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 28 },
+        "completedCircuits": { "type": "array" },
+        "credits": { "type": "integer" },
+        "engineLevel": { "type": "integer" },
+        "tiresLevel": { "type": "integer" },
+        "brakesLevel": { "type": "integer" },
+        "chassisLevel": { "type": "integer" },
+        "customPrimary": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "customSecondary": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "customAccent": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "customNumber": { "type": "string", "minLength": 1, "maxLength": 2 },
+        "onlineWins": { "type": "integer" },
+        "totalRaces": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "completedCircuits", "credits", "engineLevel", "tiresLevel", "brakesLevel", "chassisLevel", "customPrimary", "customSecondary", "customAccent", "customNumber", "onlineWins", "totalRaces", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Mejor vuelta en tabla de clasificación global (sin PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 28 },
+        "circuitId": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "liveryId": { "type": "string", "enum": ["scuderia", "birel", "tony", "papaya", "custom"] },
+        "kartNumber": { "type": "string", "minLength": 1, "maxLength": 2 },
+        "bestLapMs": { "type": "integer" },
+        "mode": { "type": "string", "enum": ["race", "timeTrial", "story", "online"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "circuitId", "liveryId", "kartNumber", "bestLapMs", "mode", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfil privado y estadísticas acumuladas por piloto autenticado con Google."
+    },
+    "/users/{userId}/races/{raceId}": {
+      "schema": { "$ref": "#/entities/RaceRecord" },
+      "description": "Historial permanente e inmutable de carreras y vueltas del piloto."
+    },
+    "/users/{userId}/circuitRecords/{circuitId}": {
+      "schema": { "$ref": "#/entities/CircuitRecord" },
+      "description": "Mejor vuelta personal histórica por circuito."
+    },
+    "/userProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/LegacyUserProfile" },
+      "description": "Progreso del juego sincronizado por el componente principal."
+    },
+    "/leaderboard/{entryId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Tabla global de mejores tiempos por circuito (sin correo ni PII)."
+    }
+  }
+}

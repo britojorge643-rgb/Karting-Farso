@@ -1,0 +1,962 @@
+import express from 'express';
+import http from 'http';
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { WebSocketServer } from 'ws';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = '0.0.0.0';
+
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '2mb' }));
+
+// Persistent JSON data files (with safe initialization)
+const DATA_DIR = path.join(__dirname, 'data');
+const TRACKS_FILE = path.join(DATA_DIR, 'custom-tracks.json');
+const RECORDS_FILE = path.join(DATA_DIR, 'records.json');
+
+function ensureDataDir() {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+}
+
+function readJson(filePath, fallback) {
+  try {
+    if (!fs.existsSync(filePath)) return fallback;
+    const raw = fs.readFileSync(filePath, 'utf8');
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson(filePath, data) {
+  try {
+    ensureDataDir();
+    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('Could not persist file:', filePath, err.message);
+  }
+}
+
+// Creator authentication (server-side only; salted scrypt hash fallback)
+const CREATOR_EMAIL = (process.env.CREATOR_EMAIL || 'britojorge643@gmail.com').trim().toLowerCase();
+const FALLBACK_SALT = '357210b63f6c994b144a721da9fb5664';
+const FALLBACK_HASH = 'ed5f934e423e3d71ad9b45e8bb95720d793dcdfbc726858956b964cd864bb7656ec2af0487737256f3bd73554908380544f0890acaccb1774e0093df8868d535';
+const creatorSessions = new Map();
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+function verifyCreatorPassword(password) {
+  if (typeof password !== 'string' || !password.length) return false;
+  if (process.env.CREATOR_PASSWORD && process.env.CREATOR_PASSWORD.length > 0) {
+    const a = Buffer.from(password, 'utf8');
+    const b = Buffer.from(process.env.CREATOR_PASSWORD, 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+  const derived = crypto.scryptSync(password, FALLBACK_SALT, 64);
+  const expected = Buffer.from(FALLBACK_HASH, 'hex');
+  return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+}
+
+function parseCookies(header) {
+  const out = {};
+  if (!header) return out;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    out[k] = decodeURIComponent(v);
+  }
+  return out;
+}
+
+function getCreatorSession(req) {
+  const authHeader = req.headers.authorization || '';
+  let token = '';
+  if (authHeader.startsWith('Bearer ')) {
+    token = authHeader.slice(7).trim();
+  }
+  if (!token) {
+    token = parseCookies(req.headers.cookie).apex_creator_token || '';
+  }
+  if (!token) return null;
+  const session = creatorSessions.get(token);
+  if (!session) return null;
+  if (Date.now() > session.expiresAt) {
+    creatorSessions.delete(token);
+    return null;
+  }
+  return { token, ...session };
+}
+
+function requireCreator(req, res, next) {
+  const session = getCreatorSession(req);
+  if (!session) {
+    return res.status(401).json({ error: 'Debes iniciar sesión como creador.' });
+  }
+  req.creatorSession = session;
+  return next();
+}
+
+function safeColor(c, fallback) {
+  return typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c.trim()) ? c.trim() : fallback;
+}
+
+function clampNum(v, min, max, fallback) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function sanitizePilotName(name) {
+  if (typeof name !== 'string') return 'Piloto';
+  const cleaned = name.replace(/[^\p{L}\p{N}\s._-]/gu, '').trim().slice(0, 18);
+  return cleaned || 'Piloto';
+}
+
+function sanitizeRoomCode(code) {
+  if (typeof code !== 'string') return 'PUBLICA';
+  const cleaned = code.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12);
+  return cleaned || 'PUBLICA';
+}
+
+function normalizeCustomTrack(body, idOverride) {
+  const name = typeof body.name === 'string' ? body.name.trim().slice(0, 28) : '';
+  if (!name) return { error: 'Nombre de pista requerido.' };
+
+  const rawPts = Array.isArray(body.points) ? body.points : [];
+  if (rawPts.length < 6 || rawPts.length > 260) {
+    return { error: 'La pista debe tener entre 6 y 260 puntos.' };
+  }
+  const points = rawPts.map((pt) => {
+    const x = clampNum(Array.isArray(pt) ? pt[0] : pt?.x, -180, 180, 0);
+    const z = clampNum(Array.isArray(pt) ? pt[1] : pt?.z, -180, 180, 0);
+    return [Number(x.toFixed(1)), Number(z.toFixed(1))];
+  });
+
+  // Compute approximate length
+  let len = 0;
+  for (let i = 0; i < points.length; i++) {
+    const p0 = points[i];
+    const p1 = points[(i + 1) % points.length];
+    len += Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+  }
+  if (len < 120) {
+    return { error: 'El trazado es demasiado corto. Dibuja una pista más grande.' };
+  }
+
+  const maxIdx = points.length - 1;
+  const cleanIdxList = (arr) =>
+    Array.isArray(arr)
+      ? [...new Set(arr.map((n) => Math.round(Number(n))).filter((n) => Number.isInteger(n) && n >= 0 && n <= maxIdx))]
+      : [];
+
+  const bridgeIndices = cleanIdxList(body.bridgeIndices);
+  const tunnelIndices = cleanIdxList(body.tunnelIndices);
+  const tireIndices = cleanIdxList(body.tireIndices);
+
+  const rawProps = Array.isArray(body.props) ? body.props.slice(0, 160) : [];
+  const allowedPropTypes = new Set(['tree', 'grandstand', 'light', 'tireStack']);
+  const props = rawProps
+    .filter((p) => p && allowedPropTypes.has(p.type))
+    .map((p) => ({
+      type: p.type,
+      x: Number(clampNum(p.x, -210, 210, 0).toFixed(1)),
+      z: Number(clampNum(p.z, -210, 210, 0).toFixed(1)),
+      rotY: Number(clampNum(p.rotY, -Math.PI * 2, Math.PI * 2, 0).toFixed(2)),
+    }));
+
+  // Compute normalized SVG path inside viewBox "12 0 68 62"
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const [x, z] of points) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  const span = Math.max(1, maxX - minX, maxZ - minZ);
+  const svgScale = 54 / span;
+  const sx0 = 46 - (minX + maxX) * 0.5 * svgScale;
+  const sz0 = 31 - (minZ + maxZ) * 0.5 * svgScale;
+  const svgPath =
+    'M' +
+    points
+      .map(([x, z]) => `${(x * svgScale + sx0).toFixed(1)} ${(z * svgScale + sz0).toFixed(1)}`)
+      .join(' L') +
+    ' Z';
+
+  const slug = name
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 18);
+  const id = idOverride || `custom-${slug || 'pista'}-${Date.now().toString(36).slice(-4)}`;
+
+  return {
+    track: {
+      id,
+      level: 7,
+      isF1: false,
+      isCustom: true,
+      shortName: name.slice(0, 14),
+      name,
+      location: 'Pista Oficial del Creador',
+      lengthMeters: Math.round(len),
+      corners: Math.max(4, Math.min(28, Math.round(points.length * 0.6))),
+      defaultLaps: clampNum(body.defaultLaps, 1, 12, 3),
+      description:
+        typeof body.description === 'string' && body.description.trim()
+          ? body.description.trim().slice(0, 140)
+          : 'Pista personalizada creada en el editor oficial de Apex Karting 3D.',
+      storyGoal: 'Domina el trazado creado por el diseñador y supera tu récord.',
+      targetLapMs: Math.round(len * 42),
+      rewardCredits: 350,
+      trackWidth: clampNum(body.trackWidth, 7.6, 12.0, 9.0),
+      barrierColorA: safeColor(body.barrierColorA, '#e11d48'),
+      barrierColorB: safeColor(body.barrierColorB, '#f8fafc'),
+      kerbColorA: safeColor(body.kerbColorA, '#e11d48'),
+      kerbColorB: safeColor(body.kerbColorB, '#f8fafc'),
+      terrainTint: safeColor(body.terrainTint, '#cbe0bc'),
+      hasBridge: bridgeIndices.length > 0 || tunnelIndices.length > 0,
+      points,
+      bridgeIndices,
+      tunnelIndices,
+      tireIndices,
+      props,
+      svgPath,
+      createdAt: Date.now(),
+    },
+  };
+}
+
+let customTracks = readJson(TRACKS_FILE, []);
+if (!Array.isArray(customTracks)) customTracks = [];
+
+let recordsStore = readJson(RECORDS_FILE, { pilots: {}, circuits: {} });
+if (!recordsStore || typeof recordsStore !== 'object') {
+  recordsStore = { pilots: {}, circuits: {} };
+}
+if (!recordsStore.pilots) recordsStore.pilots = {};
+if (!recordsStore.circuits) recordsStore.circuits = {};
+
+// API routes
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true });
+});
+
+app.post('/api/creator/login', (req, res) => {
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (email !== CREATOR_EMAIL || !verifyCreatorPassword(password)) {
+    return res.status(401).json({ error: 'Correo o contraseña de creador incorrectos.' });
+  }
+  const token = crypto.randomBytes(32).toString('hex');
+  creatorSessions.set(token, { email, expiresAt: Date.now() + SESSION_TTL_MS });
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  res.setHeader(
+    'Set-Cookie',
+    `apex_creator_token=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=${isHttps ? 'None; Secure' : 'Lax'}; Max-Age=${SESSION_TTL_MS / 1000}`
+  );
+  return res.json({ authenticated: true, email, token });
+});
+
+app.post('/api/creator/logout', (req, res) => {
+  const session = getCreatorSession(req);
+  if (session) creatorSessions.delete(session.token);
+  res.setHeader('Set-Cookie', 'apex_creator_token=; Path=/; HttpOnly; Max-Age=0');
+  return res.json({ ok: true });
+});
+
+app.get('/api/creator/me', (req, res) => {
+  const session = getCreatorSession(req);
+  if (!session) return res.json({ authenticated: false });
+  return res.json({ authenticated: true, email: session.email });
+});
+
+app.get('/api/tracks', (_req, res) => {
+  return res.json({ tracks: customTracks });
+});
+
+app.post('/api/tracks', requireCreator, (req, res) => {
+  const { track, error } = normalizeCustomTrack(req.body || {});
+  if (error) return res.status(400).json({ error });
+  customTracks.push(track);
+  writeJson(TRACKS_FILE, customTracks);
+  broadcastAll({ type: 'tracks_updated', tracks: customTracks });
+  return res.status(201).json({ track, tracks: customTracks });
+});
+
+app.delete('/api/tracks/:id', requireCreator, (req, res) => {
+  const id = String(req.params.id || '');
+  const idx = customTracks.findIndex((t) => t.id === id);
+  if (idx === -1) return res.status(404).json({ error: 'Pista no encontrada.' });
+  customTracks.splice(idx, 1);
+  writeJson(TRACKS_FILE, customTracks);
+  broadcastAll({ type: 'tracks_updated', tracks: customTracks });
+  return res.json({ ok: true, tracks: customTracks });
+});
+
+function requireCreatorDownload(req, res, next) {
+  let session = getCreatorSession(req);
+  if (!session && typeof req.query?.token === 'string' && req.query.token.trim()) {
+    const token = req.query.token.trim();
+    const s = creatorSessions.get(token);
+    if (s && Date.now() <= s.expiresAt) {
+      session = { token, ...s };
+    } else if (s) {
+      creatorSessions.delete(token);
+    }
+  }
+  if (!session) {
+    return res.status(401).json({ error: 'Debes iniciar sesión como creador.' });
+  }
+  req.creatorSession = session;
+  return next();
+}
+
+app.get('/api/download-game', requireCreatorDownload, (_req, res) => {
+  try {
+    let html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+    // Safely bundle current creator custom tracks inside the exported HTML snapshot
+    const serialized = JSON.stringify(customTracks).replace(/</g, '\\u003c');
+    const bundleTag = `<script>window.__APEX_CUSTOM_TRACKS_SEED__=${serialized};</script>\n  </head>`;
+    if (html.includes('</head>')) {
+      html = html.replace('</head>', bundleTag);
+    }
+    const buf = Buffer.from(html, 'utf8');
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="apex-karting-3d.html"');
+    res.setHeader('Content-Length', String(buf.length));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.end(buf);
+  } catch (err) {
+    return res.status(500).json({ error: 'No se pudo generar el archivo HTML.' });
+  }
+});
+
+app.get('/api/records', (req, res) => {
+  const pilotName = sanitizePilotName(String(req.query.pilotName || ''));
+  const pilotKey = pilotName.toLowerCase();
+  const pilot = recordsStore.pilots[pilotKey] || {
+    name: pilotName,
+    races: 0,
+    wins: 0,
+    bestLapMs: null,
+    bestByCircuit: {},
+  };
+  return res.json({ pilot, circuits: recordsStore.circuits });
+});
+
+app.post('/api/records', (req, res) => {
+  const pilotName = sanitizePilotName(req.body?.pilotName);
+  const pilotKey = pilotName.toLowerCase();
+  const circuitId = typeof req.body?.circuitId === 'string' ? req.body.circuitId.trim().slice(0, 48) : 'valencia';
+  const lapMs = Number(req.body?.lapMs);
+  const isRace = Boolean(req.body?.isRace);
+  const position = clampNum(req.body?.position, 1, 30, 0);
+
+  if (!recordsStore.pilots[pilotKey]) {
+    recordsStore.pilots[pilotKey] = {
+      name: pilotName,
+      races: 0,
+      wins: 0,
+      bestLapMs: null,
+      bestByCircuit: {},
+    };
+  }
+  const pilot = recordsStore.pilots[pilotKey];
+  pilot.name = pilotName;
+  if (isRace) {
+    pilot.races += 1;
+    if (position === 1) pilot.wins += 1;
+  }
+  if (Number.isFinite(lapMs) && lapMs > 5000 && lapMs < 600000) {
+    const rounded = Math.round(lapMs);
+    if (pilot.bestLapMs === null || rounded < pilot.bestLapMs) {
+      pilot.bestLapMs = rounded;
+    }
+    const prevCircuit = pilot.bestByCircuit[circuitId];
+    if (prevCircuit === undefined || rounded < prevCircuit) {
+      pilot.bestByCircuit[circuitId] = rounded;
+    }
+    if (!recordsStore.circuits[circuitId]) recordsStore.circuits[circuitId] = [];
+    const board = recordsStore.circuits[circuitId];
+    const existing = board.find((e) => e.pilotName.toLowerCase() === pilotKey);
+    if (existing) {
+      if (rounded < existing.lapMs) {
+        existing.lapMs = rounded;
+        existing.pilotName = pilotName;
+        existing.updatedAt = Date.now();
+      }
+    } else {
+      board.push({ pilotName, lapMs: rounded, updatedAt: Date.now() });
+    }
+    board.sort((a, b) => a.lapMs - b.lapMs);
+    if (board.length > 20) board.length = 20;
+  }
+
+  writeJson(RECORDS_FILE, recordsStore);
+  return res.json({ pilot, circuits: recordsStore.circuits });
+});
+
+// Static assets
+const staticFiles = new Map([
+  ['/index.html', 'index.html'],
+  ['/manifest.json', 'manifest.json'],
+  ['/sw.js', 'sw.js'],
+  ['/icon-512.png', 'icon-512.png'],
+  ['/firebase-applet-config.json', 'firebase-applet-config.json'],
+  ['/apex-firebase.js', path.join('public', 'apex-firebase.js')],
+  ['/apex-enhancements.js', path.join('public', 'apex-enhancements.js')],
+]);
+
+app.get('/', (_req, res) => {
+  res.sendFile(path.join(__dirname, 'index.html'));
+});
+
+app.use('/assets', express.static(path.join(__dirname, 'public', 'assets')));
+
+for (const [route, relPath] of staticFiles.entries()) {
+  app.get(route, (_req, res) => {
+    res.sendFile(path.join(__dirname, relPath));
+  });
+}
+
+// Online Multiplayer Rooms (WebSocket on /ws/online, same port 3000)
+const rooms = new Map();
+
+function getPublicRoomSummary() {
+  const list = [];
+  for (const [code, room] of rooms.entries()) {
+    if (room.clients.size === 0) continue;
+    list.push({
+      code,
+      circuitId: room.circuitId,
+      mode: room.mode,
+      status: room.status,
+      playerCount: room.clients.size,
+      players: [...room.clients.values()].map((c) => ({
+        id: c.id,
+        name: c.name,
+        livery: c.livery,
+        lap: c.lastState?.lap || 1,
+        bestLapMs: c.lastState?.bestLapMs ?? null,
+        finished: !!c.lastState?.finished,
+        isHost: c.id === room.hostId,
+      })),
+    });
+  }
+  return list;
+}
+
+app.get('/api/online/rooms', (_req, res) => {
+  res.json({ rooms: getPublicRoomSummary() });
+});
+
+const server = http.createServer(app);
+const wss = new WebSocketServer({ noServer: true });
+const wssLegacy = new WebSocketServer({ noServer: true });
+
+server.on('upgrade', (req, socket, head) => {
+  let pathname = '';
+  try {
+    pathname = new URL(req.url || '/', 'http://localhost').pathname;
+  } catch {
+    socket.destroy();
+    return;
+  }
+  if (pathname === '/ws/online') {
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req);
+    });
+  } else if (pathname === '/ws') {
+    wssLegacy.handleUpgrade(req, socket, head, (ws) => {
+      wssLegacy.emit('connection', ws, req);
+    });
+  } else {
+    socket.destroy();
+  }
+});
+
+function safeSend(ws, obj) {
+  if (ws.readyState === 1) {
+    try {
+      ws.send(JSON.stringify(obj));
+    } catch {}
+  }
+}
+
+function broadcastAll(obj) {
+  const raw = JSON.stringify(obj);
+  for (const client of wss.clients) {
+    if (client.readyState === 1) {
+      try {
+        client.send(raw);
+      } catch {}
+    }
+  }
+}
+
+function broadcastRoom(room, obj, excludeWs = null) {
+  const raw = JSON.stringify(obj);
+  for (const c of room.clients.values()) {
+    if (c.ws !== excludeWs && c.ws.readyState === 1) {
+      try {
+        c.ws.send(raw);
+      } catch {}
+    }
+  }
+}
+
+function serializeRoom(room) {
+  return {
+    code: room.code,
+    circuitId: room.circuitId,
+    mode: room.mode,
+    status: room.status,
+    hostId: room.hostId,
+    laps: room.laps,
+    players: [...room.clients.values()].map((c) => ({
+      id: c.id,
+      name: c.name,
+      livery: c.livery,
+      color: c.color,
+      number: c.number,
+      isHost: c.id === room.hostId,
+      lap: c.lastState?.lap || 1,
+      totalProgress: c.lastState?.totalProgress || 0,
+      bestLapMs: c.lastState?.bestLapMs ?? null,
+      finished: !!c.lastState?.finished,
+      voiceEnabled: !!c.voiceEnabled,
+    })),
+  };
+}
+
+function leaveCurrentRoom(clientInfo) {
+  if (!clientInfo.roomCode) return;
+  const room = rooms.get(clientInfo.roomCode);
+  clientInfo.roomCode = null;
+  if (!room) return;
+  room.clients.delete(clientInfo.id);
+  if (room.clients.size === 0) {
+    rooms.delete(room.code);
+    return;
+  }
+  if (room.hostId === clientInfo.id) {
+    const next = room.clients.values().next().value;
+    room.hostId = next ? next.id : null;
+  }
+  broadcastRoom(room, { type: 'room_state', room: serializeRoom(room) });
+}
+
+wss.on('connection', (ws) => {
+  const clientInfo = {
+    ws,
+    id: 'p-' + crypto.randomBytes(4).toString('hex'),
+    name: 'Piloto',
+    livery: 'scuderia',
+    color: '#dc2626',
+    number: Math.floor(1 + Math.random() * 98),
+    roomCode: null,
+    lastState: null,
+    voiceEnabled: false,
+  };
+
+  safeSend(ws, { type: 'welcome', id: clientInfo.id, tracks: customTracks });
+
+  ws.on('message', (buf) => {
+    let msg;
+    try {
+      msg = JSON.parse(String(buf));
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg !== 'object') return;
+
+    if (msg.type === 'join') {
+      leaveCurrentRoom(clientInfo);
+      const code = sanitizeRoomCode(msg.roomCode || 'PUBLICA');
+      clientInfo.name = sanitizePilotName(msg.pilotName);
+      clientInfo.livery = typeof msg.livery === 'string' ? msg.livery.slice(0, 16) : 'scuderia';
+      clientInfo.color = safeColor(msg.color, '#dc2626');
+      clientInfo.lastState = null;
+
+      let room = rooms.get(code);
+      if (!room) {
+        room = {
+          code,
+          circuitId: typeof msg.circuitId === 'string' ? msg.circuitId.slice(0, 48) : 'km42',
+          mode: msg.mode === 'race' ? 'race' : 'practice',
+          laps: clampNum(msg.laps, 1, 10, 3),
+          status: msg.mode === 'race' ? 'lobby' : 'active',
+          hostId: clientInfo.id,
+          clients: new Map(),
+        };
+        rooms.set(code, room);
+      }
+      clientInfo.roomCode = code;
+      room.clients.set(clientInfo.id, clientInfo);
+
+      safeSend(ws, { type: 'joined', selfId: clientInfo.id, room: serializeRoom(room) });
+      broadcastRoom(room, { type: 'room_state', room: serializeRoom(room) }, ws);
+      return;
+    }
+
+    if (msg.type === 'leave') {
+      leaveCurrentRoom(clientInfo);
+      return;
+    }
+
+    if (!clientInfo.roomCode) return;
+    const room = rooms.get(clientInfo.roomCode);
+    if (!room) return;
+
+    if (msg.type === 'update_room' && clientInfo.id === room.hostId) {
+      if (typeof msg.circuitId === 'string') room.circuitId = msg.circuitId.slice(0, 48);
+      if (msg.mode === 'race' || msg.mode === 'practice') {
+        room.mode = msg.mode;
+        room.status = msg.mode === 'race' ? 'lobby' : 'active';
+      }
+      if (msg.laps !== undefined) room.laps = clampNum(msg.laps, 1, 10, 3);
+      broadcastRoom(room, { type: 'room_state', room: serializeRoom(room) });
+      return;
+    }
+
+    if (msg.type === 'start_session') {
+      if (room.mode === 'practice' || clientInfo.id === room.hostId) {
+        room.status = room.mode === 'race' ? 'racing' : 'active';
+        broadcastRoom(room, {
+          type: 'session_start',
+          room: serializeRoom(room),
+          startAt: Date.now() + 300,
+        });
+      }
+      return;
+    }
+
+    if (msg.type === 'state') {
+      const s = {
+        id: clientInfo.id,
+        name: clientInfo.name,
+        number: clientInfo.number,
+        color: clientInfo.color,
+        livery: clientInfo.livery,
+        x: clampNum(msg.x, -500, 500, 0),
+        y: clampNum(msg.y, -20, 40, 0),
+        z: clampNum(msg.z, -500, 500, 0),
+        heading: clampNum(msg.heading, -Math.PI * 4, Math.PI * 4, 0),
+        speedMs: clampNum(msg.speedMs, -20, 60, 0),
+        steerAngle: clampNum(msg.steerAngle, -1, 1, 0),
+        throttle: clampNum(msg.throttle, 0, 1, 0),
+        brake: clampNum(msg.brake, 0, 1, 0),
+        gear: clampNum(msg.gear, 1, 6, 1),
+        rpm: clampNum(msg.rpm, 0, 20000, 5000),
+        wheelSpinRad: clampNum(msg.wheelSpinRad, -1e6, 1e6, 0),
+        chassisPitch: clampNum(msg.chassisPitch, -1, 1, 0),
+        chassisRoll: clampNum(msg.chassisRoll, -1, 1, 0),
+        lap: clampNum(msg.lap, 1, 99, 1),
+        totalProgress: clampNum(msg.totalProgress, -1, 99, 0),
+        bestLapMs: Number.isFinite(Number(msg.bestLapMs)) ? Math.round(Number(msg.bestLapMs)) : null,
+        finished: Boolean(msg.finished),
+        finishTimeMs: Number.isFinite(Number(msg.finishTimeMs)) ? Math.round(Number(msg.finishTimeMs)) : null,
+      };
+      clientInfo.lastState = s;
+      broadcastRoom(room, { type: 'remote_state', state: s }, ws);
+      return;
+    }
+
+    if (msg.type === 'voice_status') {
+      clientInfo.voiceEnabled = Boolean(msg.enabled);
+      broadcastRoom(room, { type: 'room_state', room: serializeRoom(room) });
+      return;
+    }
+
+    if (msg.type === 'voice_signal' && typeof msg.targetId === 'string' && msg.signal) {
+      const target = room.clients.get(msg.targetId);
+      if (target) {
+        safeSend(target.ws, {
+          type: 'voice_signal',
+          fromId: clientInfo.id,
+          fromName: clientInfo.name,
+          signal: msg.signal,
+        });
+      }
+      return;
+    }
+  });
+
+  ws.on('close', () => leaveCurrentRoom(clientInfo));
+  ws.on('error', () => leaveCurrentRoom(clientInfo));
+});
+
+// Built-in React Online tab protocol (/ws)
+const legacyRooms = new Map();
+const LEGACY_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function genLegacyCode() {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    let code = '';
+    const bytes = crypto.randomBytes(6);
+    for (let i = 0; i < 6; i++) code += LEGACY_CODE_CHARS[bytes[i] % LEGACY_CODE_CHARS.length];
+    if (!legacyRooms.has(code)) return code;
+  }
+  return 'K' + crypto.randomBytes(3).toString('hex').toUpperCase().slice(0, 5);
+}
+
+function cleanText(val, maxLen, fallback = '') {
+  if (typeof val !== 'string') return fallback;
+  return val.replace(/[\r\n\t]/g, ' ').trim().slice(0, maxLen) || fallback;
+}
+
+function serializeLegacyRoom(room) {
+  const players = [...room.clients.values()].map((c) => ({
+    id: c.id,
+    name: c.name,
+    isHost: c.id === room.hostId,
+    ready: c.id === room.hostId ? true : !!c.ready,
+    voiceEnabled: !!c.voiceEnabled,
+    teamName: c.teamName,
+    teamColor: c.teamColor,
+    livery: c.livery,
+  }));
+  const teamMap = new Map();
+  for (const p of players) {
+    if (!p.teamName) continue;
+    const key = p.teamName.toLowerCase();
+    let t = teamMap.get(key);
+    if (!t) {
+      t = { teamName: p.teamName, teamColor: p.teamColor, members: 0 };
+      teamMap.set(key, t);
+    }
+    t.members += 1;
+  }
+  return {
+    code: room.code,
+    status: room.status,
+    circuitId: room.circuitId,
+    cityId: room.cityId,
+    worldMode: room.worldMode,
+    laps: room.laps,
+    lighting: room.lighting,
+    players,
+    teamStandings: [...teamMap.values()],
+  };
+}
+
+function broadcastLegacyRoom(room, obj, excludeWs = null) {
+  const raw = JSON.stringify(obj);
+  for (const c of room.clients.values()) {
+    if (c.ws !== excludeWs && c.ws.readyState === 1) {
+      try {
+        c.ws.send(raw);
+      } catch {}
+    }
+  }
+}
+
+function leaveLegacyRoom(client) {
+  if (!client.roomCode) return;
+  const room = legacyRooms.get(client.roomCode);
+  client.roomCode = null;
+  if (!room) return;
+  room.clients.delete(client.id);
+  if (room.clients.size === 0) {
+    legacyRooms.delete(room.code);
+    return;
+  }
+  if (room.hostId === client.id) {
+    const next = room.clients.values().next().value;
+    room.hostId = next ? next.id : null;
+  }
+  broadcastLegacyRoom(room, { type: 'room:state', room: serializeLegacyRoom(room) });
+}
+
+wssLegacy.on('connection', (ws) => {
+  const client = {
+    ws,
+    id: 'u-' + crypto.randomBytes(4).toString('hex'),
+    name: 'Piloto',
+    livery: 'scuderia',
+    teamName: '',
+    teamColor: '#dc2626',
+    ready: false,
+    voiceEnabled: false,
+    roomCode: null,
+  };
+
+  safeSend(ws, { type: 'connected', playerId: client.id });
+
+  ws.on('message', (buf) => {
+    let msg;
+    try {
+      msg = JSON.parse(String(buf));
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg !== 'object') return;
+    const type = String(msg.type || '');
+
+    if (type === 'room:create') {
+      leaveLegacyRoom(client);
+      client.name = sanitizePilotName(msg.name);
+      client.livery = cleanText(msg.livery, 24, 'scuderia');
+      client.teamName = cleanText(msg.teamName, 24, '');
+      client.teamColor = safeColor(msg.teamColor, '#dc2626');
+      client.ready = true;
+      client.voiceEnabled = false;
+
+      const code = genLegacyCode();
+      const allowedWorld = msg.worldMode === 'openWorld' || msg.worldMode === 'practice' || msg.worldMode === 'race';
+      const room = {
+        code,
+        status: 'lobby',
+        circuitId: cleanText(msg.circuitId, 48, 'valencia'),
+        cityId: cleanText(msg.cityId, 32, 'san_felipe'),
+        worldMode: allowedWorld ? msg.worldMode : 'race',
+        laps: clampNum(msg.laps, 1, 10, 3),
+        lighting: cleanText(msg.lighting, 24, 'day'),
+        hostId: client.id,
+        clients: new Map([[client.id, client]]),
+      };
+      client.roomCode = code;
+      legacyRooms.set(code, room);
+      safeSend(ws, { type: 'room:state', room: serializeLegacyRoom(room) });
+      return;
+    }
+
+    if (type === 'room:join') {
+      const code = cleanText(msg.code, 12, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const room = legacyRooms.get(code);
+      if (!room) {
+        safeSend(ws, { type: 'room:error', message: `No se encontró la sala "${code || '---'}".` });
+        return;
+      }
+      if (room.clients.size >= 12) {
+        safeSend(ws, { type: 'room:error', message: 'La sala está llena (máximo 12 pilotos).' });
+        return;
+      }
+      leaveLegacyRoom(client);
+      client.name = sanitizePilotName(msg.name);
+      client.livery = cleanText(msg.livery, 24, 'scuderia');
+      client.teamName = cleanText(msg.teamName, 24, '');
+      client.teamColor = safeColor(msg.teamColor, '#dc2626');
+      client.ready = false;
+      client.voiceEnabled = false;
+      client.roomCode = code;
+      room.clients.set(client.id, client);
+      broadcastLegacyRoom(room, { type: 'room:state', room: serializeLegacyRoom(room) });
+      return;
+    }
+
+    if (type === 'room:leave') {
+      leaveLegacyRoom(client);
+      safeSend(ws, { type: 'room:left' });
+      return;
+    }
+
+    if (!client.roomCode) return;
+    const room = legacyRooms.get(client.roomCode);
+    if (!room) return;
+
+    if (type === 'room:updatePlayer') {
+      if (msg.ready !== undefined) client.ready = Boolean(msg.ready);
+      if (msg.name !== undefined) client.name = sanitizePilotName(msg.name);
+      if (msg.livery !== undefined) client.livery = cleanText(msg.livery, 24, client.livery);
+      if (msg.teamName !== undefined) client.teamName = cleanText(msg.teamName, 24, '');
+      if (msg.teamColor !== undefined) client.teamColor = safeColor(msg.teamColor, client.teamColor);
+      if (msg.voiceEnabled !== undefined) client.voiceEnabled = Boolean(msg.voiceEnabled);
+      broadcastLegacyRoom(room, { type: 'room:state', room: serializeLegacyRoom(room) });
+      return;
+    }
+
+    if (type === 'room:updateSettings' && client.id === room.hostId) {
+      if (msg.circuitId !== undefined) room.circuitId = cleanText(msg.circuitId, 48, room.circuitId);
+      if (msg.cityId !== undefined) room.cityId = cleanText(msg.cityId, 32, room.cityId);
+      if (msg.worldMode === 'openWorld' || msg.worldMode === 'practice' || msg.worldMode === 'race') {
+        room.worldMode = msg.worldMode;
+      }
+      if (msg.laps !== undefined) room.laps = clampNum(msg.laps, 1, 10, room.laps);
+      if (msg.lighting !== undefined) room.lighting = cleanText(msg.lighting, 24, room.lighting);
+      broadcastLegacyRoom(room, { type: 'room:state', room: serializeLegacyRoom(room) });
+      return;
+    }
+
+    if (type === 'room:regenerateCode' && client.id === room.hostId) {
+      const nextCode = genLegacyCode();
+      legacyRooms.delete(room.code);
+      room.code = nextCode;
+      legacyRooms.set(nextCode, room);
+      for (const c of room.clients.values()) c.roomCode = nextCode;
+      broadcastLegacyRoom(room, { type: 'room:state', room: serializeLegacyRoom(room) });
+      return;
+    }
+
+    if (type === 'room:start' && client.id === room.hostId) {
+      room.status = 'racing';
+      broadcastLegacyRoom(room, { type: 'room:start', room: serializeLegacyRoom(room) });
+      return;
+    }
+
+    if (type === 'room:backToLobby' && client.id === room.hostId) {
+      room.status = 'lobby';
+      broadcastLegacyRoom(room, { type: 'room:state', room: serializeLegacyRoom(room) });
+      return;
+    }
+
+    if (type === 'race:frame' && msg.frame && typeof msg.frame === 'object') {
+      const frame = { ...msg.frame, id: client.id };
+      broadcastLegacyRoom(room, { type: 'race:frame', frame }, ws);
+      return;
+    }
+
+    if (type === 'voice:signal' && typeof msg.targetId === 'string' && msg.signal) {
+      const target = room.clients.get(msg.targetId);
+      if (target) {
+        safeSend(target.ws, { type: 'voice:signal', fromId: client.id, signal: msg.signal });
+      }
+      return;
+    }
+
+    if (type === 'team:callout') {
+      const text = cleanText(msg.text, 120, '');
+      if (!text) return;
+      const myTeam = client.teamName.toLowerCase();
+      for (const c of room.clients.values()) {
+        if (c.ws === ws) continue;
+        if (myTeam && c.teamName.toLowerCase() !== myTeam) continue;
+        safeSend(c.ws, {
+          type: 'team:callout',
+          fromId: client.id,
+          fromName: client.name,
+          teamName: client.teamName,
+          text,
+        });
+      }
+    }
+  });
+
+  ws.on('close', () => leaveLegacyRoom(client));
+  ws.on('error', () => leaveLegacyRoom(client));
+});
+
+app.use((req, res) => {
+  if (req.method === 'GET' && !path.extname(req.path)) {
+    return res.sendFile(path.join(__dirname, 'index.html'));
+  }
+  return res.status(404).send('Not found');
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`Server running at http://${HOST}:${PORT}`);
+});
