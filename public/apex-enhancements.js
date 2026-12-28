@@ -1276,7 +1276,16 @@
             ${busy && state.authAction === 'signup' ? 'Creando...' : 'Crear cuenta'}
           </button>
         </div>
+        <button
+          type="button"
+          id="apex-forgot-password"
+          ${busy ? 'disabled' : ''}
+          style="background:none;border:0;padding:1px 0 0;color:#93c5fd;font-size:11px;font-weight:600;cursor:pointer;text-align:center;text-decoration:underline;align-self:center"
+        >
+          ${busy && state.authAction === 'reset' ? 'Enviando correo...' : 'Olvidé mi contraseña'}
+        </button>
         ${state.authError ? `<div class="apex-auth-error" id="apex-auth-error" role="alert">${escapeHtml(state.authError)}</div>` : ''}
+        ${state.authNotice ? `<div class="apex-auth-notice" id="apex-auth-notice" role="status">${escapeHtml(state.authNotice)}</div>` : ''}
       </form>
       <div class="apex-auth-divider">o</div>
       <button type="button" class="apex-google-btn" id="apex-g-signin" ${busy ? 'disabled' : ''}>
@@ -1310,6 +1319,10 @@
     const signupBtn = slot.querySelector('#apex-email-signup');
     if (signupBtn) {
       signupBtn.addEventListener('click', () => handleEmailAuth('signup'));
+    }
+    const forgotBtn = slot.querySelector('#apex-forgot-password');
+    if (forgotBtn) {
+      forgotBtn.addEventListener('click', handlePasswordReset);
     }
     const btn = slot.querySelector('#apex-g-signin');
     if (btn) btn.onclick = handleGoogleSignIn;
@@ -1367,6 +1380,50 @@
         showToast('Sesión iniciada. Bienvenido de nuevo.');
       }
       state.authError = '';
+    } catch (err) {
+      state.authError = translateFirebaseAuthError(err);
+    } finally {
+      state.googleBusy = false;
+      state.authAction = '';
+      renderGoogleSlot();
+    }
+  }
+
+  async function handlePasswordReset() {
+    const emailEl = document.getElementById('apex-auth-email');
+    const email = String(emailEl ? emailEl.value : state.authEmailDraft || '').trim();
+    state.authEmailDraft = email;
+
+    if (!email) {
+      state.authError = 'Escribe tu correo electrónico para recuperar tu contraseña.';
+      state.authNotice = '';
+      renderGoogleSlot();
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      state.authError = 'El correo electrónico no es válido.';
+      state.authNotice = '';
+      renderGoogleSlot();
+      return;
+    }
+
+    const fb = window.__APEX_FIREBASE__;
+    if (!fb || !fb.isAvailable() || typeof fb.sendPasswordReset !== 'function') {
+      state.authError = 'Firebase no está disponible en este momento.';
+      state.authNotice = '';
+      renderGoogleSlot();
+      return;
+    }
+
+    state.googleBusy = true;
+    state.authAction = 'reset';
+    state.authError = '';
+    state.authNotice = '';
+    renderGoogleSlot();
+    try {
+      await fb.sendPasswordReset(email);
+      state.authNotice = `Se envió el correo de recuperación a ${email}. Revisa tu bandeja de entrada o spam.`;
+      showToast('Correo de recuperación enviado.');
     } catch (err) {
       state.authError = translateFirebaseAuthError(err);
     } finally {

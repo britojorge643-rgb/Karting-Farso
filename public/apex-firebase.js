@@ -7,6 +7,7 @@ import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendEmailVerification,
+  sendPasswordResetEmail,
   signOut,
 } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
 import {
@@ -313,6 +314,14 @@ async function resendVerificationEmail() {
   return true;
 }
 
+async function sendPasswordReset(email) {
+  if (!auth) {
+    throw new Error('Firebase no está disponible en este momento.');
+  }
+  await sendPasswordResetEmail(auth, email);
+  return true;
+}
+
 async function signOutGoogle() {
   if (!auth) return;
   await signOut(auth);
@@ -492,6 +501,7 @@ window.__APEX_FIREBASE__ = {
   signInWithEmail,
   createAccountWithEmail,
   resendVerificationEmail,
+  sendPasswordReset,
   signOutGoogle,
   saveRaceRecord,
   refreshHistory: async () => {
