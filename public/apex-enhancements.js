@@ -23,8 +23,9 @@
     onlineRoom: null,
     onlineRoomsList: [],
     onlineStatus: 'offline', // 'offline' | 'connecting' | 'connected'
-    onlineMode: 'practice',
-    onlineCircuit: 'km42',
+    onlineMode: 'race',
+    onlineCircuit: 'valencia',
+    onlineLaps: 3,
     onlineRoomCode: 'PUBLICA',
     openModal: null, // null | 'creator' | 'online' | 'customTracks' | 'history'
     hudMsg: '',
@@ -779,7 +780,9 @@
       .apex-modal {
         width: min(860px, 96vw);
         max-height: 92vh;
+        max-height: 92dvh;
         overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
         background: #0f141e;
         border: 1px solid rgba(255,255,255,0.15);
         border-radius: 18px;
@@ -1211,9 +1214,13 @@
     if (!slot) return;
 
     if (state.googleUser) {
-      const initial = (state.googleUser.displayName || state.googleUser.email || 'P').charAt(0).toUpperCase();
-      const avatarHtml = state.googleUser.photoURL && /^https?:\/\//i.test(state.googleUser.photoURL)
-        ? `<img class="apex-avatar" src="${escapeHtml(state.googleUser.photoURL)}" alt="" referrerpolicy="no-referrer" />`
+      const safeEmail = String(state.googleUser.email || '');
+      const emailPrefix = safeEmail.split('@')[0] || '';
+      const safeDisplayName = String(state.googleUser.displayName || emailPrefix || state.pilotName || 'Piloto');
+      const safePhoto = String(state.googleUser.photoURL || '');
+      const initial = (safeDisplayName || 'P').charAt(0).toUpperCase();
+      const avatarHtml = safePhoto && /^https?:\/\//i.test(safePhoto)
+        ? `<img class="apex-avatar" src="${escapeHtml(safePhoto)}" alt="" referrerpolicy="no-referrer" />`
         : `<div class="apex-avatar">${escapeHtml(initial)}</div>`;
       const isVerified = state.googleUser.emailVerified !== false;
       const badgeHtml = isVerified
@@ -1228,8 +1235,8 @@
             ${avatarHtml}
             <div style="min-width:0">
               ${badgeHtml}
-              <div style="font-size:13px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(state.googleUser.displayName || state.pilotName)}</div>
-              <div style="font-size:11px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(state.googleUser.email || '')}</div>
+              <div style="font-size:13px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(safeDisplayName)}</div>
+              <div style="font-size:11px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(safeEmail)}</div>
             </div>
           </div>
           <div style="display:flex;gap:6px;flex-shrink:0">
@@ -1499,6 +1506,7 @@
   }
 
   let landscapeBypass = false;
+  let pendingOnlineRoom = null;
 
   function isPortrait() {
     if (landscapeBypass) return false;
@@ -1636,6 +1644,10 @@
         eng.touchControls.brake = false;
         eng.touchControls.steerAnalog = 0;
       }
+    } else if (pendingOnlineRoom) {
+      const nextRoom = pendingOnlineRoom;
+      pendingOnlineRoom = null;
+      startOnlineSessionFromRoom(nextRoom);
     }
   }
 
@@ -2495,9 +2507,9 @@
         state.onlineRoom = msg.room;
         refreshTopBar();
         if (state.openModal === 'online') renderOnlineModal(getModalBackdrop());
-        if (msg.room.mode === 'practice') {
-          startOnlineSessionFromRoom(msg.room);
+        if (msg.room.mode === 'practice' || msg.room.mode === 'openWorld') {
           closeModal();
+          startOnlineSessionFromRoom(msg.room);
         }
       } else if (msg.type === 'room_state') {
         state.onlineRoom = msg.room;
@@ -2519,6 +2531,12 @@
         if (eng && eng.isOnlineRace && msg.state) {
           eng.applyRemoteKartFrame(msg.state);
         }
+      }
+    };
+    ws.onerror = () => {
+      state.onlineStatus = 'error';
+      if (state.openModal === 'online') {
+        showToast('No se pudo conectar al servidor online. Reintenta.');
       }
     };
     ws.onclose = () => {
@@ -2734,24 +2752,51 @@
   }
 
   function startOnlineSessionFromRoom(room) {
+    if (!room) return;
     if (isPortrait()) {
+      pendingOnlineRoom = room;
       updateLandscapeGate();
       return;
     }
+    pendingOnlineRoom = null;
     const eng = getEngine();
     if (!eng) {
-      showToast('El motor 3D aún está iniciando.');
+      showToast('El motor 3D aún está iniciando. Espera un segundo.');
       return;
     }
     hideHomeScreen();
-    const base = { ...(eng.settings || {}) };
-    base.circuitId = room.circuitId || 'km42';
-    base.laps = room.laps || 3;
-    base.aiCount = 0;
-    base.useQualifying = false;
-    eng.pilotName = state.pilotName;
-    eng.startOnlineRace(base, state.wsId || 'player', room.players || [], 'san_felipe', room.mode === 'practice' ? 'practice' : 'race');
-    showToast(room.mode === 'practice' ? 'Entrenamiento libre online iniciado.' : '¡Carrera online iniciada!');
+    try {
+      if (eng.introActive && typeof eng.exitIntro === 'function') eng.exitIntro();
+      if (eng.audio?.unlock) eng.audio.unlock();
+      unlockRadioAudio();
+      const base = { ...(eng.settings || {}) };
+      base.circuitId = room.circuitId || 'valencia';
+      base.laps = Number.isFinite(Number(room.laps)) ? Math.max(1, Math.min(10, Math.round(Number(room.laps)))) : 3;
+      base.aiCount = 0;
+      base.useQualifying = false;
+      base.lighting = base.lighting || 'day';
+      base.transmission = base.transmission || 'auto';
+      const normalizedPlayers = (Array.isArray(room.players) ? room.players : []).map((p, idx) => ({
+        ...p,
+        id: String(p?.id || `p-${idx}`),
+        name: String(p?.name || 'Piloto'),
+        slotIndex: Number.isFinite(Number(p?.slotIndex)) ? Math.max(0, Math.floor(Number(p.slotIndex))) : idx,
+      }));
+      const modeArg = room.mode === 'openWorld' ? 'openWorld' : room.mode === 'practice' ? 'practice' : 'race';
+      eng.pilotName = state.pilotName || 'Piloto';
+      eng.startOnlineRace(base, state.wsId || normalizedPlayers[0]?.id || 'player', normalizedPlayers, 'san_felipe', modeArg);
+      try { eng.handleResize?.(); } catch {}
+      refreshTopBar();
+      const label = modeArg === 'openWorld'
+        ? '¡Mundo abierto online iniciado!'
+        : modeArg === 'practice'
+          ? 'Entrenamiento libre online iniciado.'
+          : `¡Carrera en pista online iniciada! (${base.laps} vueltas)`;
+      showToast(label);
+    } catch (err) {
+      console.error('Error iniciando modo online:', err);
+      showToast('No se pudo iniciar la sala online. Reintenta.');
+    }
   }
 
   window.__APEX_ON_FRAME__ = (frame) => {
@@ -2819,7 +2864,7 @@
           </div>
           ${state.onlineRoom.mode === 'practice' || state.onlineRoom.hostId === state.wsId
             ? `<button type="button" class="apex-btn apex-btn-primary" id="apex-o-start" style="width:100%;padding:10px;font-size:14px">
-                ${state.onlineRoom.mode === 'practice' ? 'ENTRAR A ENTRENAMIENTO LIBRE' : 'INICIAR CARRERA ONLINE'}
+                ${state.onlineRoom.mode === 'practice' ? 'ENTRAR A ENTRENAMIENTO LIBRE' : state.onlineRoom.mode === 'openWorld' ? 'ENTRAR A MUNDO ABIERTO' : `INICIAR CARRERA EN PISTA (${state.onlineRoom.laps || 3}V)`}
               </button>`
             : `<div style="text-align:center;font-size:12px;color:#cbd5e1;padding:8px;background:#0d121d;border-radius:8px;border:1px solid rgba(255,255,255,0.1)">Esperando a que el anfitrión inicie la carrera...</div>`}
         </div>
@@ -2831,14 +2876,14 @@
         <div class="apex-modal-hdr">
           <div>
             <div class="apex-font-display" style="font-size:21px;font-weight:700;color:#4ade80">MODO ONLINE</div>
-            <div style="font-size:11px;color:#94a3b8">Piloto: ${escapeHtml(state.pilotName)} · Con chat de voz en vivo</div>
+            <div style="font-size:11px;color:#94a3b8">Piloto: ${escapeHtml(state.pilotName)} · Carrera en pista, libre o mundo abierto</div>
           </div>
           <button type="button" class="apex-tool-btn" id="apex-m-close">Cerrar</button>
         </div>
 
         ${activeRoomHtml}
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+        <div style="display:grid;grid-template-columns:1.1fr 1.1fr 0.7fr;gap:8px;margin-bottom:10px">
           <div>
             <label style="font-size:11px;color:#94a3b8;font-weight:700">PISTA</label>
             <select id="apex-o-track" class="apex-input" style="margin-top:4px">${trackOptions}</select>
@@ -2846,8 +2891,15 @@
           <div>
             <label style="font-size:11px;color:#94a3b8;font-weight:700">MODALIDAD</label>
             <select id="apex-o-mode" class="apex-input" style="margin-top:4px">
+              <option value="race" ${state.onlineMode === 'race' ? 'selected' : ''}>Correr en pista (Carrera)</option>
               <option value="practice" ${state.onlineMode === 'practice' ? 'selected' : ''}>Entrenamiento libre</option>
-              <option value="race" ${state.onlineMode === 'race' ? 'selected' : ''}>Carrera online</option>
+              <option value="openWorld" ${state.onlineMode === 'openWorld' ? 'selected' : ''}>Mundo abierto (Chile)</option>
+            </select>
+          </div>
+          <div>
+            <label style="font-size:11px;color:#94a3b8;font-weight:700">VUELTAS</label>
+            <select id="apex-o-laps" class="apex-input" style="margin-top:4px">
+              ${[2, 3, 5, 7].map((n) => `<option value="${n}" ${Number(state.onlineLaps || 3) === n ? 'selected' : ''}>${n}V</option>`).join('')}
             </select>
           </div>
         </div>
@@ -2865,6 +2917,25 @@
     `;
 
     bd.querySelector('#apex-m-close').onclick = closeModal;
+    const trackSel = bd.querySelector('#apex-o-track');
+    const modeSel = bd.querySelector('#apex-o-mode');
+    const lapsSel = bd.querySelector('#apex-o-laps');
+    const syncHostRoom = () => {
+      state.onlineCircuit = trackSel.value;
+      state.onlineMode = modeSel.value;
+      state.onlineLaps = Number(lapsSel.value) || 3;
+      if (state.onlineRoom && state.onlineRoom.hostId === state.wsId && state.ws?.readyState === 1) {
+        state.ws.send(JSON.stringify({
+          type: 'update_room',
+          circuitId: state.onlineCircuit,
+          mode: state.onlineMode,
+          laps: state.onlineLaps,
+        }));
+      }
+    };
+    trackSel.onchange = syncHostRoom;
+    modeSel.onchange = syncHostRoom;
+    lapsSel.onchange = syncHostRoom;
     const voiceOnBtn = bd.querySelector('#apex-o-voice-on');
     if (voiceOnBtn) voiceOnBtn.onclick = enableVoiceChat;
     const voiceMuteBtn = bd.querySelector('#apex-o-voice-mute');
@@ -2874,6 +2945,7 @@
     const leaveBtn = bd.querySelector('#apex-o-leave');
     if (leaveBtn) {
       leaveBtn.onclick = () => {
+        pendingOnlineRoom = null;
         disableVoiceChat(true);
         if (state.ws?.readyState === 1) state.ws.send(JSON.stringify({ type: 'leave' }));
         state.onlineRoom = null;
@@ -2884,6 +2956,7 @@
     const startBtn = bd.querySelector('#apex-o-start');
     if (startBtn) {
       startBtn.onclick = () => {
+        unlockRadioAudio();
         if (state.ws?.readyState === 1) {
           state.ws.send(JSON.stringify({ type: 'start_session' }));
         } else {
@@ -2892,29 +2965,49 @@
       };
     }
     bd.querySelector('#apex-o-join').onclick = () => {
-      state.onlineCircuit = bd.querySelector('#apex-o-track').value;
-      state.onlineMode = bd.querySelector('#apex-o-mode').value;
-      state.onlineRoomCode = bd.querySelector('#apex-o-code').value.trim().toUpperCase() || 'PUBLICA';
+      unlockRadioAudio();
+      state.onlineCircuit = trackSel.value;
+      state.onlineMode = modeSel.value;
+      state.onlineLaps = Number(lapsSel.value) || 3;
+      state.onlineRoomCode = String(bd.querySelector('#apex-o-code').value || '').trim().toUpperCase() || 'PUBLICA';
+      const eng = getEngine();
+      const safeName = String(
+        state.pilotName ||
+          state.googleUser?.displayName ||
+          String(state.googleUser?.email || '').split('@')[0] ||
+          'Piloto'
+      );
       const ws = ensureWs();
       const sendJoin = () => ws.send(JSON.stringify({
         type: 'join',
         roomCode: state.onlineRoomCode,
         circuitId: state.onlineCircuit,
         mode: state.onlineMode,
-        pilotName: state.pilotName,
+        laps: state.onlineLaps,
+        pilotName: safeName,
+        livery: eng?.customStyle || null,
       }));
       if (ws.readyState === 1) sendJoin();
       else ws.addEventListener('open', sendJoin, { once: true });
     };
     bd.querySelectorAll('[data-join-code]').forEach((b) => {
       b.onclick = () => {
-        const code = b.getAttribute('data-join-code');
+        unlockRadioAudio();
+        const code = String(b.getAttribute('data-join-code') || 'PUBLICA');
         state.onlineRoomCode = code;
+        const eng = getEngine();
+        const safeName = String(
+          state.pilotName ||
+            state.googleUser?.displayName ||
+            String(state.googleUser?.email || '').split('@')[0] ||
+            'Piloto'
+        );
         const ws = ensureWs();
         const sendJoin = () => ws.send(JSON.stringify({
           type: 'join',
           roomCode: code,
-          pilotName: state.pilotName,
+          pilotName: safeName,
+          livery: eng?.customStyle || null,
         }));
         if (ws.readyState === 1) sendJoin();
         else ws.addEventListener('open', sendJoin, { once: true });
@@ -3126,7 +3219,7 @@
     }
     const chosen = list[bag.pop()];
     state.radioLastLine = chosen;
-    return chosen.replace(/\{n\}/g, firstPilotWord());
+    return String(chosen ?? '').replace(/\{n\}/g, firstPilotWord());
   }
 
   function isSpeechBusy(now = Date.now()) {
@@ -3863,7 +3956,14 @@
     state.googleHistory = d.history || [];
 
     if (state.googleUser && state.googleProfile) {
-      const mergedName = (state.googleProfile.displayName || state.googleUser.displayName || state.pilotName).slice(0, 18);
+      const emailPrefix = String(state.googleUser.email || '').split('@')[0] || '';
+      const mergedName = String(
+        state.googleProfile.displayName ||
+          state.googleUser.displayName ||
+          emailPrefix ||
+          state.pilotName ||
+          'Piloto'
+      ).slice(0, 18);
       syncPilotToEngine(mergedName);
       const inp = document.getElementById('apex-pilot-input');
       if (inp) inp.value = mergedName;
@@ -3992,6 +4092,589 @@
 
     syncInstallButton();
   }
+
+  // === Victory / Defeat Ceremony Audio (Spanish MP3, zero subtitles) ===
+  const RESULT_WIN_LINES = [
+    '¡Impresionante, {n}! ¡Eres el campeón! Sube al podio y levanta esa copa, te lo ganaste con pura velocidad.',
+    '¡Victoria total, {n}! Nadie te pudo alcanzar hoy. ¡Disfruta el podio y levanta la copa de oro!',
+    '¡Histórico, {n}! Primer lugar merecido de principio a fin. Todo el equipo celebra contigo, ¡campeón!',
+  ];
+  const RESULT_PODIUM_LINES = [
+    '¡Excelente trabajo, {n}! Lograste podio hoy. ¡Felicidades, a celebrarlo con el equipo!',
+    '¡Grande, {n}! Terminaste entre los mejores. ¡Sube al podio y disfruta tu trofeo!',
+    '¡Brillante carrera, {n}! Este podio sabe a victoria. En la próxima vamos por el primer lugar.',
+  ];
+  const RESULT_ENCOURAGE_LINES = [
+    '¡Buena pelea, {n}! Hoy no se dio el podio, pero tu ritmo fue muy fuerte. ¡En la próxima la copa es tuya!',
+    '¡Cabeza en alto, {n}! Los campeones se forman carrera a carrera. Respira hondo y volvemos más rápidos.',
+    '¡No te rindas, {n}! Diste un gran espectáculo en pista. Ajusta la trazada y en la siguiente ganamos.',
+    '¡Ánimo, {n}! Todo el equipo cree en ti. Aprende de cada curva y sal con todo en la revancha.',
+  ];
+
+  let lastResultAudioAt = 0;
+
+  function playCeremonyFanfare(kind) {
+    const ctx = getRadioAudioCtx();
+    if (!ctx) return;
+    try {
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      const now = ctx.currentTime;
+      const notes = kind === 'win'
+        ? [523.25, 659.25, 783.99, 1046.5]
+        : kind === 'podium'
+          ? [440, 554.37, 659.25, 880]
+          : [392, 440, 493.88, 523.25];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = kind === 'encourage' ? 'triangle' : 'sawtooth';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.13);
+        gain.gain.setValueAtTime(0.0001, now + idx * 0.13);
+        gain.gain.exponentialRampToValueAtTime(kind === 'encourage' ? 0.045 : 0.055, now + idx * 0.13 + 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.13 + 0.42);
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = kind === 'encourage' ? 1200 : 2200;
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + idx * 0.13);
+        osc.stop(now + idx * 0.13 + 0.45);
+      });
+    } catch {}
+  }
+
+  window.__APEX_RACE_RESULT_AUDIO__ = ({ position = 1, replay = false } = {}) => {
+    const now = Date.now();
+    if (!replay && now - lastResultAudioAt < 3500) return;
+    lastResultAudioAt = now;
+    const pos = Math.max(1, Number(position) || 1);
+    const name = firstPilotWord();
+    const pool = pos === 1 ? RESULT_WIN_LINES : pos <= 3 ? RESULT_PODIUM_LINES : RESULT_ENCOURAGE_LINES;
+    const kind = pos === 1 ? 'win' : pos <= 3 ? 'podium' : 'encourage';
+    const raw = pool[Math.floor(Math.random() * pool.length)];
+    const line = String(raw || '').replace(/\{n\}/g, name);
+    playCeremonyFanfare(kind);
+    setTimeout(() => {
+      speakPitCrew(line, true, true);
+    }, 320);
+  };
+
+  // === Realistic Animated Champion Podium Ceremony (DPR-scaled Canvas2D, zero extra WebGL context) ===
+  function mountPodiumCeremony(container, { standings = [], playerPosition = 1 } = {}) {
+    if (!container) return () => {};
+    container.innerHTML = '';
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'display:block;width:100%;height:100%;';
+    container.appendChild(canvas);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return () => {};
+
+    const p1 = standings[0] || { name: 'Campeón', color: '#dc2626', number: '01' };
+    const p2 = standings[1] || { name: 'Segundo', color: '#2563eb', number: '02' };
+    const p3 = standings[2] || { name: 'Tercero', color: '#16a34a', number: '03' };
+
+    const confettiColors = ['#facc15', '#ef4444', '#f8fafc', '#38bdf8', '#22c55e', '#f59e0b'];
+    const confetti = Array.from({ length: 72 }, (_, i) => ({
+      x: Math.random(),
+      y: -0.15 - Math.random() * 0.9,
+      vx: (Math.random() - 0.5) * 0.14,
+      vy: 0.24 + Math.random() * 0.28,
+      rot: Math.random() * Math.PI * 2,
+      vrot: (Math.random() - 0.5) * 7,
+      w: 5 + Math.random() * 5,
+      h: 3 + Math.random() * 3,
+      color: confettiColors[i % confettiColors.length],
+    }));
+
+    const flashes = Array.from({ length: 14 }, () => ({
+      x: 0.04 + Math.random() * 0.92,
+      y: 0.36 + Math.random() * 0.2,
+      phase: Math.random() * 6.28,
+      speed: 2.2 + Math.random() * 3.5,
+    }));
+
+    const crowd = Array.from({ length: 42 }, (_, i) => ({
+      x: (i + 0.5) / 42,
+      h: 10 + (i * 17 % 7),
+      phase: i * 0.9,
+    }));
+
+    function drawTrophy(x, y, scale, shine) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(scale, scale);
+
+      if (shine > 0) {
+        const rg = ctx.createRadialGradient(0, -14, 1, 0, -14, 24 + shine * 10);
+        rg.addColorStop(0, `rgba(255, 240, 150, ${0.75 * shine})`);
+        rg.addColorStop(0.5, `rgba(250, 204, 21, ${0.28 * shine})`);
+        rg.addColorStop(1, 'rgba(250, 204, 21, 0)');
+        ctx.fillStyle = rg;
+        ctx.beginPath();
+        ctx.arc(0, -14, 34, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Base
+      ctx.fillStyle = '#1e1b18';
+      ctx.fillRect(-9, 2, 18, 6);
+      ctx.fillStyle = '#d4af37';
+      ctx.fillRect(-7, 0, 14, 2.5);
+      // Stem
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(-2.6, -7, 5.2, 7.5);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(-5, -8, 10, 2.2);
+      // Cup handles
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(-10, -16, 5, Math.PI * 0.45, Math.PI * 1.55);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(10, -16, 5, -Math.PI * 0.55, Math.PI * 0.55);
+      ctx.stroke();
+      // Cup bowl
+      const cg = ctx.createLinearGradient(-10, -24, 10, -8);
+      cg.addColorStop(0, '#92400e');
+      cg.addColorStop(0.32, '#fde047');
+      cg.addColorStop(0.6, '#fef9c3');
+      cg.addColorStop(0.85, '#eab308');
+      cg.addColorStop(1, '#78350f');
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.moveTo(-10.5, -24);
+      ctx.lineTo(10.5, -24);
+      ctx.bezierCurveTo(10.5, -10, 6.5, -8, 0, -7.5);
+      ctx.bezierCurveTo(-6.5, -8, -10.5, -10, -10.5, -24);
+      ctx.closePath();
+      ctx.fill();
+      // Specular rim
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.fillRect(-9, -24, 18, 2);
+      ctx.restore();
+    }
+
+    function drawDriver({ x, footY, scale, suitColor, number, walkPhase, walkAmt, armL, armR, clapPhase, isOfficial, holdOffset }) {
+      ctx.save();
+      ctx.translate(x, footY);
+      ctx.scale(scale, scale);
+
+      const bob = Math.abs(Math.sin(walkPhase)) * 3.5 * walkAmt;
+      const stride = Math.sin(walkPhase) * 9.5 * walkAmt;
+      const bendL = Math.max(0, Math.cos(walkPhase)) * 4 * walkAmt;
+      const bendR = Math.max(0, -Math.cos(walkPhase)) * 4 * walkAmt;
+
+      // Ground contact shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.42)';
+      ctx.beginPath();
+      ctx.ellipse(0, 1, 14, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Legs
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 7.2;
+      ctx.strokeStyle = isOfficial ? '#1e293b' : suitColor;
+      // Left leg
+      ctx.beginPath();
+      ctx.moveTo(-4.5, -24 - bob);
+      ctx.lineTo(-5.5 + stride * 0.45, -12 - bob * 0.5 - bendL);
+      ctx.lineTo(-6 + stride, -1.5);
+      ctx.stroke();
+      // Right leg
+      ctx.beginPath();
+      ctx.moveTo(4.5, -24 - bob);
+      ctx.lineTo(5.5 - stride * 0.45, -12 - bob * 0.5 - bendR);
+      ctx.lineTo(6 - stride, -1.5);
+      ctx.stroke();
+      // Racing boots
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.ellipse(-6 + stride + 1.5, -1, 5.2, 2.8, 0, 0, Math.PI * 2);
+      ctx.ellipse(6 - stride + 1.5, -1, 5.2, 2.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Torso
+      const torsoY = -50 - bob;
+      ctx.fillStyle = isOfficial ? '#0f172a' : suitColor;
+      ctx.beginPath();
+      ctx.roundRect(-11, torsoY, 22, 28, 7);
+      ctx.fill();
+      if (!isOfficial) {
+        // White racing chest stripe + belt
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.fillRect(-3, torsoY + 1, 6, 25);
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(-11, torsoY + 21, 22, 4);
+        if (number) {
+          ctx.fillStyle = '#0f172a';
+          ctx.font = 'bold 8.5px system-ui,sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(String(number).slice(0, 2), 0, torsoY + 15);
+        }
+      } else {
+        // Official tie & jacket lapel
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath();
+        ctx.moveTo(-4, torsoY);
+        ctx.lineTo(4, torsoY);
+        ctx.lineTo(0, torsoY + 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(-1.5, torsoY + 3, 3, 12);
+      }
+
+      // Arms (angle: 0 = down, -PI/2 = straight out, -PI = straight up)
+      const drawArm = (side, angle, clapAmt) => {
+        ctx.save();
+        ctx.translate(side * 10.5, torsoY + 5);
+        const swing = walkAmt * Math.sin(walkPhase) * side * 0.48;
+        const a = angle + swing + (clapAmt ? Math.sin(clapAmt) * 0.25 * side : 0);
+        ctx.rotate(a);
+        ctx.strokeStyle = isOfficial ? '#1e293b' : suitColor;
+        ctx.lineWidth = 6.2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, 21);
+        ctx.stroke();
+        // Glove / hand
+        ctx.fillStyle = isOfficial ? '#f1c27d' : '#f8fafc';
+        ctx.beginPath();
+        ctx.arc(0, 22, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      };
+      drawArm(-1, armL, clapPhase);
+      drawArm(1, armR, clapPhase);
+
+      // Head / Helmet
+      const headY = torsoY - 10;
+      if (isOfficial) {
+        ctx.fillStyle = '#f1c27d';
+        ctx.beginPath();
+        ctx.arc(0, headY, 8.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.arc(0, headY - 2, 8.4, Math.PI, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const hg = ctx.createRadialGradient(-3, headY - 4, 2, 0, headY, 12);
+        hg.addColorStop(0, '#ffffff');
+        hg.addColorStop(0.45, suitColor);
+        hg.addColorStop(1, '#090d16');
+        ctx.fillStyle = hg;
+        ctx.beginPath();
+        ctx.ellipse(0, headY, 10.2, 10.8, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Iridescent visor
+        const vg = ctx.createLinearGradient(-8, headY - 3, 8, headY + 4);
+        vg.addColorStop(0, '#0ea5e9');
+        vg.addColorStop(0.45, '#0f172a');
+        vg.addColorStop(1, '#facc15');
+        ctx.fillStyle = vg;
+        ctx.beginPath();
+        ctx.roundRect(-8.2, headY - 3.6, 16.4, 6.2, 3);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.55)';
+        ctx.fillRect(-6, headY - 2.6, 5, 1.5);
+      }
+
+      if (holdOffset) {
+        drawTrophy(holdOffset.x, holdOffset.y, holdOffset.scale, holdOffset.shine || 0);
+      }
+      ctx.restore();
+    }
+
+    const easeOutCubic = (x) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
+    const easeInOut = (x) => {
+      const v = Math.max(0, Math.min(1, x));
+      return v < 0.5 ? 2 * v * v : 1 - Math.pow(-2 * v + 2, 2) / 2;
+    };
+
+    let rafId = 0;
+    const t0 = performance.now();
+
+    function frame(now) {
+      const rect = container.getBoundingClientRect();
+      const w = Math.max(260, Math.round(rect.width));
+      const h = Math.max(180, Math.round(rect.height));
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const elapsed = (now - t0) / 1000;
+      const cx = w * 0.5;
+      const floorY = h * 0.88;
+      const unit = Math.min(w / 460, h / 230);
+
+      // Night stadium sky gradient
+      const sky = ctx.createLinearGradient(0, 0, 0, h);
+      sky.addColorStop(0, '#070b14');
+      sky.addColorStop(0.45, '#111b30');
+      sky.addColorStop(0.75, '#1d1624');
+      sky.addColorStop(1, '#090c14');
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, w, h);
+
+      // Sweeping volumetric stadium spotlights
+      const sweep = Math.sin(elapsed * 0.85) * 0.2;
+      const drawBeam = (ox, angle, color, alpha) => {
+        ctx.save();
+        ctx.translate(ox, 0);
+        ctx.rotate(angle);
+        const bg = ctx.createLinearGradient(0, 0, 0, h * 1.1);
+        bg.addColorStop(0, color.replace('A', String(alpha)));
+        bg.addColorStop(1, color.replace('A', '0'));
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.moveTo(-16, 0);
+        ctx.lineTo(16, 0);
+        ctx.lineTo(84, h * 1.1);
+        ctx.lineTo(-84, h * 1.1);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      };
+      drawBeam(w * 0.22, -0.26 + sweep, 'rgba(250, 204, 21, A)', 0.22);
+      drawBeam(w * 0.78, 0.26 - sweep, 'rgba(56, 189, 248, A)', 0.2);
+      drawBeam(cx, Math.sin(elapsed * 0.6) * 0.12, 'rgba(255, 244, 194, A)', 0.18);
+
+      // Grandstand silhouettes + cheering bounce
+      ctx.fillStyle = 'rgba(8, 12, 22, 0.9)';
+      ctx.fillRect(0, h * 0.36, w, h * 0.36);
+      const cheer = elapsed > 3.6 ? 1 : 0.25;
+      crowd.forEach((c) => {
+        const px = c.x * w;
+        const bounce = Math.abs(Math.sin(elapsed * 5 + c.phase)) * 4 * cheer;
+        ctx.fillStyle = 'rgba(20, 28, 46, 0.95)';
+        ctx.beginPath();
+        ctx.arc(px, h * 0.56 - c.h * 0.45 - bounce, 3.8 * unit, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(px - 4.2 * unit, h * 0.56 - bounce, 8.4 * unit, 16 * unit);
+      });
+
+      // Camera flashes in the crowd
+      flashes.forEach((f) => {
+        const pulse = Math.pow(Math.max(0, Math.sin(elapsed * f.speed + f.phase)), 18);
+        if (pulse > 0.08) {
+          const fx = f.x * w;
+          const fy = f.y * h;
+          const fg = ctx.createRadialGradient(fx, fy, 0.5, fx, fy, 16 * unit);
+          fg.addColorStop(0, `rgba(255,255,255,${pulse * 0.95})`);
+          fg.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.fillStyle = fg;
+          ctx.beginPath();
+          ctx.arc(fx, fy, 16 * unit, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+
+      // Stage floor & red carpet
+      const floorGrad = ctx.createLinearGradient(0, h * 0.68, 0, h);
+      floorGrad.addColorStop(0, '#171d2c');
+      floorGrad.addColorStop(1, '#090c13');
+      ctx.fillStyle = floorGrad;
+      ctx.fillRect(0, h * 0.68, w, h * 0.32);
+
+      // Red carpet
+      ctx.fillStyle = '#991b1b';
+      ctx.beginPath();
+      ctx.moveTo(0, floorY - 6 * unit);
+      ctx.lineTo(w, floorY - 6 * unit);
+      ctx.lineTo(w, h);
+      ctx.lineTo(0, h);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(0, floorY - 6 * unit, w, 2);
+
+      // 3-step marble/metallic podium
+      const stepW = 86 * unit;
+      const h1 = 66 * unit;
+      const h2 = 46 * unit;
+      const h3 = 32 * unit;
+      const drawBlock = (bx, bh, topCol, bodyA, bodyB, borderCol, rankText) => {
+        const by = floorY - bh;
+        const bg = ctx.createLinearGradient(bx, by, bx, floorY);
+        bg.addColorStop(0, bodyA);
+        bg.addColorStop(1, bodyB);
+        ctx.fillStyle = bg;
+        ctx.fillRect(bx - stepW * 0.5, by, stepW, bh);
+        ctx.fillStyle = topCol;
+        ctx.fillRect(bx - stepW * 0.5 - 3, by - 5, stepW + 6, 6);
+        ctx.strokeStyle = borderCol;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(bx - stepW * 0.5, by, stepW, bh);
+        ctx.fillStyle = topCol;
+        ctx.font = `900 ${Math.round(24 * unit)}px "Chakra Petch", system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(rankText, bx, by + bh * 0.52);
+      };
+
+      const p2X = cx - stepW - 4 * unit;
+      const p1X = cx;
+      const p3X = cx + stepW + 4 * unit;
+
+      drawBlock(p2X, h2, '#e2e8f0', '#475569', '#1e293b', 'rgba(226,232,240,0.65)', '2');
+      drawBlock(p3X, h3, '#fdba74', '#9a3412', '#431407', 'rgba(253,186,116,0.55)', '3');
+      drawBlock(p1X, h1, '#fef08a', '#b45309', '#451a03', 'rgba(250,204,21,0.9)', '1');
+
+      // Champion walk → step up → receive trophy → lift overhead
+      const walkT = Math.min(1, elapsed / 2.2);
+      const walkE = easeInOut(walkT);
+      const climbT = Math.max(0, Math.min(1, (elapsed - 1.5) / 0.7));
+      const climbE = easeOutCubic(climbT);
+      const champX = (w * 0.06) + (p1X - w * 0.06) * walkE;
+      const champFootY = floorY - h1 * climbE;
+      const champWalking = elapsed < 2.18 ? 1 : 0;
+
+      // Presenter walks in from right with gold trophy (2.0s → 3.4s)
+      const presInT = Math.max(0, Math.min(1, (elapsed - 1.8) / 1.3));
+      const presOutT = Math.max(0, Math.min(1, (elapsed - 4.0) / 1.4));
+      const presStartX = w * 0.96;
+      const presStopX = p1X + 44 * unit;
+      const presX = presOutT > 0
+        ? presStopX + (presStartX - presStopX) * easeInOut(presOutT)
+        : presStartX + (presStopX - presStartX) * easeOutCubic(presInT);
+      const presWalking = (elapsed > 1.8 && elapsed < 3.08) || (elapsed > 4.0 && elapsed < 5.38) ? 1 : 0;
+      const hasHanded = elapsed >= 3.55;
+
+      // Trophy lift progression (3.55s → 4.65s)
+      const liftT = Math.max(0, Math.min(1, (elapsed - 3.55) / 1.05));
+      const liftE = easeOutCubic(liftT);
+      const trophyBounce = elapsed > 4.6 ? Math.sin((elapsed - 4.6) * 4.5) * 2.5 : 0;
+
+      // Draw P2 & P3 applauding
+      const clapOn = elapsed > 2.2 ? elapsed * 10 : 0;
+      drawDriver({
+        x: p2X,
+        footY: floorY - h2 - 3,
+        scale: 0.96 * unit,
+        suitColor: p2.color || '#2563eb',
+        number: p2.number || '02',
+        walkPhase: 0,
+        walkAmt: 0,
+        armL: elapsed > 2.2 ? 2.55 : 0.16,
+        armR: elapsed > 2.2 ? -2.55 : -0.16,
+        clapPhase: clapOn,
+      });
+      drawDriver({
+        x: p3X,
+        footY: floorY - h3 - 3,
+        scale: 0.94 * unit,
+        suitColor: p3.color || '#16a34a',
+        number: p3.number || '03',
+        walkPhase: 0,
+        walkAmt: 0,
+        armL: elapsed > 2.2 ? 2.55 : 0.16,
+        armR: elapsed > 2.2 ? -2.55 : -0.16,
+        clapPhase: clapOn ? clapOn + 1.2 : 0,
+      });
+
+      // Draw Champion (P1): arms sweep outward (down -> out -> overhead holding cup handles!)
+      let champArmL = 0.14;
+      let champArmR = -0.14;
+      let champHold = null;
+      if (hasHanded) {
+        champArmL = 1.35 + liftE * 1.9;
+        champArmR = -1.35 - liftE * 1.9;
+        champHold = {
+          x: 0,
+          y: -36 - liftE * 46 + trophyBounce,
+          scale: 0.95 + liftE * 0.25,
+          shine: Math.min(1, liftE * 1.2),
+        };
+      } else if (elapsed > 2.8) {
+        const reach = easeOutCubic((elapsed - 2.8) / 0.7);
+        champArmR = -0.14 - reach * 1.1;
+      }
+
+      drawDriver({
+        x: champX,
+        footY: champFootY - 3,
+        scale: 1.08 * unit,
+        suitColor: p1.color || '#dc2626',
+        number: p1.number || '01',
+        walkPhase: elapsed * 9.5,
+        walkAmt: champWalking,
+        armL: champArmL,
+        armR: champArmR,
+        holdOffset: champHold,
+      });
+
+      // Draw Presenter (carrying cup leftward toward champion until handoff at 3.55s)
+      if (presOutT < 1) {
+        drawDriver({
+          x: presX,
+          footY: floorY - 3,
+          scale: 0.98 * unit,
+          suitColor: '#0f172a',
+          walkPhase: elapsed * 8.8,
+          walkAmt: presWalking,
+          armL: hasHanded ? 0.16 : 1.05,
+          armR: hasHanded ? -0.16 : 1.2,
+          isOfficial: true,
+          holdOffset: hasHanded ? null : { x: -18, y: -38, scale: 0.92, shine: 0.6 },
+        });
+      }
+
+      // Celebratory confetti shower once champion lifts cup!
+      if (elapsed > 3.6) {
+        const dt = 0.016;
+        confetti.forEach((cf) => {
+          cf.x += cf.vx * dt;
+          cf.y += cf.vy * dt;
+          cf.rot += cf.vrot * dt;
+          if (cf.y > 1.06) {
+            cf.y = -0.06;
+            cf.x = Math.random();
+          }
+          ctx.save();
+          ctx.translate(cf.x * w, cf.y * h);
+          ctx.rotate(cf.rot);
+          ctx.scale(1, Math.cos(cf.rot * 1.7));
+          ctx.fillStyle = cf.color;
+          ctx.fillRect(-cf.w * 0.5, -cf.h * 0.5, cf.w, cf.h);
+          ctx.restore();
+        });
+      }
+
+      // Bottom status ribbon
+      const statusText = elapsed < 2.2
+        ? `${p1.name || 'El campeón'} camina hacia el podio`
+        : elapsed < 3.6
+          ? '¡Entrega oficial de la copa de oro!'
+          : playerPosition === 1
+            ? `¡CAMPEÓN ${String(p1.name || '').toUpperCase()}! LEVANTAS LA COPA`
+            : playerPosition <= 3
+              ? `¡Felicidades! Podio oficial en P${playerPosition}`
+              : `${p1.name || 'El campeón'} levanta la copa · ¡En la próxima es tuya!`;
+      ctx.fillStyle = 'rgba(7, 11, 20, 0.78)';
+      ctx.fillRect(0, h - 24, w, 24);
+      ctx.fillStyle = '#fde047';
+      ctx.font = `700 ${Math.max(10, Math.round(11.5 * unit))}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(statusText, cx, h - 12);
+
+      rafId = requestAnimationFrame(frame);
+    }
+
+    rafId = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (canvas.parentNode === container) container.removeChild(canvas);
+    };
+  }
+
+  window.__APEX_MOUNT_PODIUM__ = mountPodiumCeremony;
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);

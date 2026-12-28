@@ -109,9 +109,12 @@ function emitAuthChanged() {
         user: currentUser
           ? {
               uid: currentUser.uid,
-              displayName: currentUser.displayName || '',
-              email: currentUser.email || '',
-              photoURL: currentUser.photoURL || '',
+              displayName:
+                String(currentUser.displayName || '').trim() ||
+                String(currentUser.email || '').split('@')[0] ||
+                'Piloto',
+              email: String(currentUser.email || ''),
+              photoURL: String(currentUser.photoURL || ''),
               emailVerified: Boolean(currentUser.emailVerified),
             }
           : null,
@@ -146,10 +149,10 @@ async function ensureUserProfile(user, localSeed) {
   }
 
   const desiredName = sanitizeDisplayName(
-    user.displayName || localSeed?.name || user.email?.split('@')[0],
+    user.displayName || localSeed?.name || String(user.email || '').split('@')[0],
     'Piloto'
   );
-  const desiredPhoto = sanitizePhotoUrl(user.photoURL);
+  const desiredPhoto = sanitizePhotoUrl(user.photoURL || '');
 
   if (!snap.exists()) {
     const seedRaces = clampInt(localSeed?.races, 0, 100000, 0);
@@ -368,8 +371,11 @@ async function saveRaceRecord({ circuitId, mode, lapMs, position, isRace }) {
     const userPath = `users/${uid}`;
     try {
       await updateDoc(doc(db, 'users', uid), {
-        displayName: sanitizeDisplayName(profileData.displayName || currentUser.displayName, 'Piloto'),
-        photoURL: sanitizePhotoUrl(profileData.photoURL || currentUser.photoURL),
+        displayName: sanitizeDisplayName(
+          profileData.displayName || currentUser.displayName || String(currentUser.email || '').split('@')[0],
+          'Piloto'
+        ),
+        photoURL: sanitizePhotoUrl(profileData.photoURL || currentUser.photoURL || ''),
         races: nextRaces,
         wins: nextWins,
         bestLapMs: nextBest,

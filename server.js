@@ -117,15 +117,37 @@ function clampNum(v, min, max, fallback) {
 }
 
 function sanitizePilotName(name) {
-  if (typeof name !== 'string') return 'Piloto';
-  const cleaned = name.replace(/[^\p{L}\p{N}\s._-]/gu, '').trim().slice(0, 18);
+  const cleaned = String(name ?? '').replace(/[^\p{L}\p{N}\s._-]/gu, '').trim().slice(0, 18);
   return cleaned || 'Piloto';
 }
 
 function sanitizeRoomCode(code) {
-  if (typeof code !== 'string') return 'PUBLICA';
-  const cleaned = code.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12);
+  const cleaned = String(code ?? '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12);
   return cleaned || 'PUBLICA';
+}
+
+const LIVERY_PRESETS = {
+  scuderia: { primary: '#c81d25', secondary: '#14171f', accent: '#f5b700', number: '07' },
+  silver: { primary: '#cbd5e1', secondary: '#1e293b', accent: '#38bdf8', number: '44' },
+  papaya: { primary: '#f97316', secondary: '#0f172a', accent: '#38bdf8', number: '04' },
+  azure: { primary: '#1d4ed8', secondary: '#0f172a', accent: '#facc15', number: '01' },
+  emerald: { primary: '#15803d', secondary: '#0f172a', accent: '#a3e635', number: '14' },
+};
+
+function sanitizeLivery(raw) {
+  if (raw && typeof raw === 'object') {
+    const num = String(raw.number ?? '07').replace(/\D/g, '').slice(0, 2) || '07';
+    return {
+      id: typeof raw.id === 'string' ? raw.id.slice(0, 24) : 'custom',
+      primary: safeColor(raw.primary, '#c81d25'),
+      secondary: safeColor(raw.secondary, '#14171f'),
+      accent: safeColor(raw.accent, '#f5b700'),
+      number: num.padStart(2, '0'),
+    };
+  }
+  const key = typeof raw === 'string' ? raw.trim().toLowerCase() : 'scuderia';
+  const preset = LIVERY_PRESETS[key] || LIVERY_PRESETS.scuderia;
+  return { id: key || 'scuderia', ...preset };
 }
 
 function normalizeCustomTrack(body, idOverride) {
@@ -600,8 +622,9 @@ function serializeRoom(room) {
     status: room.status,
     hostId: room.hostId,
     laps: room.laps,
-    players: [...room.clients.values()].map((c) => ({
+    players: [...room.clients.values()].map((c, idx) => ({
       id: c.id,
+      slotIndex: idx,
       name: c.name,
       livery: c.livery,
       color: c.color,
@@ -611,6 +634,7 @@ function serializeRoom(room) {
       totalProgress: c.lastState?.totalProgress || 0,
       bestLapMs: c.lastState?.bestLapMs ?? null,
       finished: !!c.lastState?.finished,
+      finishTimeMs: c.lastState?.finishTimeMs ?? null,
       voiceEnabled: !!c.voiceEnabled,
     })),
   };
@@ -638,7 +662,7 @@ wss.on('connection', (ws) => {
     ws,
     id: 'p-' + crypto.randomBytes(4).toString('hex'),
     name: 'Piloto',
-    livery: 'scuderia',
+    livery: sanitizeLivery('scuderia'),
     color: '#dc2626',
     number: Math.floor(1 + Math.random() * 98),
     roomCode: null,
@@ -661,18 +685,19 @@ wss.on('connection', (ws) => {
       leaveCurrentRoom(clientInfo);
       const code = sanitizeRoomCode(msg.roomCode || 'PUBLICA');
       clientInfo.name = sanitizePilotName(msg.pilotName);
-      clientInfo.livery = typeof msg.livery === 'string' ? msg.livery.slice(0, 16) : 'scuderia';
-      clientInfo.color = safeColor(msg.color, '#dc2626');
+      clientInfo.livery = sanitizeLivery(msg.livery);
+      clientInfo.color = safeColor(msg.color || clientInfo.livery.primary, '#dc2626');
       clientInfo.lastState = null;
 
       let room = rooms.get(code);
       if (!room) {
+        const mode = msg.mode === 'race' || msg.mode === 'openWorld' ? msg.mode : 'practice';
         room = {
           code,
-          circuitId: typeof msg.circuitId === 'string' ? msg.circuitId.slice(0, 48) : 'km42',
-          mode: msg.mode === 'race' ? 'race' : 'practice',
+          circuitId: typeof msg.circuitId === 'string' && msg.circuitId.trim() ? msg.circuitId.slice(0, 48) : 'valencia',
+          mode,
           laps: clampNum(msg.laps, 1, 10, 3),
-          status: msg.mode === 'race' ? 'lobby' : 'active',
+          status: mode === 'race' ? 'lobby' : 'active',
           hostId: clientInfo.id,
           clients: new Map(),
         };
@@ -696,8 +721,8 @@ wss.on('connection', (ws) => {
     if (!room) return;
 
     if (msg.type === 'update_room' && clientInfo.id === room.hostId) {
-      if (typeof msg.circuitId === 'string') room.circuitId = msg.circuitId.slice(0, 48);
-      if (msg.mode === 'race' || msg.mode === 'practice') {
+      if (typeof msg.circuitId === 'string' && msg.circuitId.trim()) room.circuitId = msg.circuitId.slice(0, 48);
+      if (msg.mode === 'race' || msg.mode === 'practice' || msg.mode === 'openWorld') {
         room.mode = msg.mode;
         room.status = msg.mode === 'race' ? 'lobby' : 'active';
       }
@@ -707,7 +732,7 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'start_session') {
-      if (room.mode === 'practice' || clientInfo.id === room.hostId) {
+      if (room.mode === 'practice' || room.mode === 'openWorld' || clientInfo.id === room.hostId) {
         room.status = room.mode === 'race' ? 'racing' : 'active';
         broadcastRoom(room, {
           type: 'session_start',
@@ -793,8 +818,9 @@ function cleanText(val, maxLen, fallback = '') {
 }
 
 function serializeLegacyRoom(room) {
-  const players = [...room.clients.values()].map((c) => ({
+  const players = [...room.clients.values()].map((c, idx) => ({
     id: c.id,
+    slotIndex: idx,
     name: c.name,
     isHost: c.id === room.hostId,
     ready: c.id === room.hostId ? true : !!c.ready,
@@ -860,7 +886,7 @@ wssLegacy.on('connection', (ws) => {
     ws,
     id: 'u-' + crypto.randomBytes(4).toString('hex'),
     name: 'Piloto',
-    livery: 'scuderia',
+    livery: sanitizeLivery('scuderia'),
     teamName: '',
     teamColor: '#dc2626',
     ready: false,
@@ -883,7 +909,7 @@ wssLegacy.on('connection', (ws) => {
     if (type === 'room:create') {
       leaveLegacyRoom(client);
       client.name = sanitizePilotName(msg.name);
-      client.livery = cleanText(msg.livery, 24, 'scuderia');
+      client.livery = sanitizeLivery(msg.livery);
       client.teamName = cleanText(msg.teamName, 24, '');
       client.teamColor = safeColor(msg.teamColor, '#dc2626');
       client.ready = true;
@@ -921,7 +947,7 @@ wssLegacy.on('connection', (ws) => {
       }
       leaveLegacyRoom(client);
       client.name = sanitizePilotName(msg.name);
-      client.livery = cleanText(msg.livery, 24, 'scuderia');
+      client.livery = sanitizeLivery(msg.livery);
       client.teamName = cleanText(msg.teamName, 24, '');
       client.teamColor = safeColor(msg.teamColor, '#dc2626');
       client.ready = false;
@@ -945,7 +971,7 @@ wssLegacy.on('connection', (ws) => {
     if (type === 'room:updatePlayer') {
       if (msg.ready !== undefined) client.ready = Boolean(msg.ready);
       if (msg.name !== undefined) client.name = sanitizePilotName(msg.name);
-      if (msg.livery !== undefined) client.livery = cleanText(msg.livery, 24, client.livery);
+      if (msg.livery !== undefined) client.livery = sanitizeLivery(msg.livery);
       if (msg.teamName !== undefined) client.teamName = cleanText(msg.teamName, 24, '');
       if (msg.teamColor !== undefined) client.teamColor = safeColor(msg.teamColor, client.teamColor);
       if (msg.voiceEnabled !== undefined) client.voiceEnabled = Boolean(msg.voiceEnabled);
