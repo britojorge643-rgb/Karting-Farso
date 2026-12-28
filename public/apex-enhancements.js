@@ -230,7 +230,7 @@
         height: 100dvh !important;
         justify-content: flex-start !important;
         align-items: center !important;
-        padding: max(12px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)) !important;
+        padding: max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)) !important;
         overflow-y: auto !important;
         overflow-x: hidden !important;
         -webkit-overflow-scrolling: touch;
@@ -239,49 +239,135 @@
       #pantalla-usuario::before, #pantalla-usuario::after { display: none !important; }
 
       .apex-home-card {
-        width: min(880px, 100%);
+        width: min(860px, 100%);
         margin: auto 0;
         flex-shrink: 0;
-        background: rgba(14, 18, 27, 0.94);
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        border-radius: 20px;
-        padding: 18px 20px;
-        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+        position: relative;
+        overflow: hidden;
+        background:
+          linear-gradient(135deg, rgba(255,255,255,0.03) 0%, transparent 45%),
+          repeating-linear-gradient(-45deg, rgba(255,255,255,0.014) 0px, rgba(255,255,255,0.014) 1px, transparent 1px, transparent 9px),
+          rgba(11, 15, 23, 0.96);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 14px;
+        padding: 11px 14px 10px;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255,255,255,0.08);
         color: #f1f5f9;
-        backdrop-filter: blur(12px);
+        backdrop-filter: blur(14px);
         box-sizing: border-box;
+      }
+      .apex-home-card::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 3px;
+        background: linear-gradient(90deg, #dc2626 0%, #ef4444 42%, #facc15 72%, transparent 100%);
       }
       .apex-home-grid {
         display: grid;
         grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
-        gap: 18px;
-        align-items: start;
+        gap: 10px 14px;
+        align-items: stretch;
       }
       .apex-home-col {
         min-width: 0;
         display: flex;
         flex-direction: column;
+        justify-content: space-between;
       }
       .apex-home-col .apex-google-box {
         margin-top: 0;
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
       }
-      @media (max-width: 720px) {
-        .apex-home-card {
-          width: min(500px, 100%);
-          padding: 14px 16px;
-        }
-        .apex-home-grid {
-          grid-template-columns: 1fr;
-          gap: 12px;
-        }
+      .apex-home-actions {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: 1.5fr 1fr 1fr;
+        gap: 8px;
+      }
+      .apex-home-extras {
+        display: none;
+        flex-wrap: wrap;
+        gap: 6px;
+        justify-content: center;
+        margin-top: 6px;
+      }
+      .apex-home-extras:has(button[style*="inline-flex"]) {
+        display: flex;
+      }
+      .apex-home-extras .apex-btn {
+        flex: 1 1 140px;
+        padding: 6px 10px;
+        font-size: 11px;
+      }
+      .apex-home-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 4px;
+      }
+      .apex-home-kicker {
+        font-size: 9.5px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: #f87171;
+        line-height: 1.1;
+      }
+      .apex-home-badge {
+        width: 34px;
+        height: 34px;
+        flex-shrink: 0;
+        border-radius: 10px;
+        background: linear-gradient(135deg, #dc2626, #7f1d1d);
+        border: 1px solid #facc15;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: "Chakra Petch", sans-serif;
+        font-weight: 800;
+        font-size: 14px;
+        color: #fff;
+      }
+      .apex-home-lbl {
+        display: block;
+        font-size: 9.5px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: #cbd5e1;
+        margin: 6px 0 3px;
+      }
+      .apex-home-hint {
+        font-size: 9.5px;
+        color: #94a3b8;
+        margin-top: 3px;
+        text-align: center;
+        line-height: 1.2;
+      }
+      .apex-auth-fields {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 5px;
+      }
+      .apex-home-card .apex-input {
+        padding: 7px 9px;
+        font-size: 12.5px;
+        border-radius: 9px;
       }
       .apex-home-title {
         font-family: "Chakra Petch", sans-serif;
-        font-size: clamp(28px, 6vw, 42px);
+        font-size: clamp(20px, 3.6vw, 30px);
         font-weight: 700;
         font-style: italic;
         letter-spacing: 0.03em;
-        line-height: 1.05;
+        line-height: 1.02;
         text-transform: uppercase;
         background: linear-gradient(90deg, #ffffff 0%, #f8fafc 55%, #facc15 100%);
         -webkit-background-clip: text;
@@ -290,39 +376,68 @@
       .apex-stats-row {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
-        gap: 8px;
-        margin: 12px 0 14px;
+        gap: 6px;
+        margin: 6px 0;
       }
       .apex-stat-box {
         background: rgba(255,255,255,0.04);
         border: 1px solid rgba(255,255,255,0.08);
-        border-radius: 10px;
-        padding: 8px 10px;
+        border-radius: 8px;
+        padding: 4px 6px;
         text-align: center;
       }
-      .apex-stat-lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; }
-      .apex-stat-val { font-family: "JetBrains Mono", monospace; font-size: 14px; font-weight: 700; color: #f8fafc; margin-top: 2px; }
+      .apex-stat-lbl { font-size: 9px; text-transform: uppercase; letter-spacing: 0.06em; color: #94a3b8; line-height: 1.1; }
+      .apex-stat-val { font-family: "JetBrains Mono", monospace; font-size: 12.5px; font-weight: 700; color: #f8fafc; margin-top: 1px; line-height: 1.15; }
       .apex-mode-grid {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
-        gap: 8px;
-        margin-top: 8px;
+        gap: 6px;
+        margin-top: 3px;
       }
       .apex-mode-btn {
         background: #141a26;
         border: 1px solid rgba(255,255,255,0.12);
-        border-radius: 12px;
-        padding: 10px 6px;
+        border-radius: 9px;
+        padding: 5px 4px;
         color: #cbd5e1;
-        font-size: 12px;
+        font-size: 10.5px;
         font-weight: 700;
         cursor: pointer;
         transition: all 0.15s ease;
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 4px;
+        gap: 2px;
+        line-height: 1.1;
       }
+      @media (max-width: 520px) and (orientation: portrait) {
+        .apex-home-card {
+          width: min(420px, 100%);
+          padding: 12px;
+        }
+        .apex-home-grid {
+          grid-template-columns: 1fr;
+          gap: 8px;
+        }
+        .apex-home-actions {
+          grid-template-columns: 1fr 1fr;
+        }
+        #apex-enter-btn {
+          grid-column: 1 / -1;
+        }
+      }
+      #apex-cine-vignette {
+        position: fixed;
+        inset: 0;
+        z-index: 5;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.35s ease;
+        background:
+          radial-gradient(ellipse at 50% 48%, transparent 56%, rgba(4, 7, 14, 0.42) 100%),
+          linear-gradient(180deg, rgba(4, 7, 14, 0.18) 0%, transparent 14%, transparent 86%, rgba(4, 7, 14, 0.24) 100%);
+      }
+      #apex-cine-vignette.visible { opacity: 1; }
       .apex-mode-btn:hover { border-color: rgba(255,255,255,0.3); color: #fff; }
       .apex-mode-btn.active {
         background: linear-gradient(180deg, rgba(220,38,38,0.28), rgba(185,28,28,0.45));
@@ -471,64 +586,82 @@
         padding: 8px 10px;
         margin-bottom: 10px;
       }
-      @media (max-height: 540px) and (orientation: landscape) {
+      @media (max-height: 460px) and (orientation: landscape) {
         #pantalla-usuario {
-          padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)) !important;
+          padding: max(4px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)) !important;
         }
         .apex-home-card {
-          padding: 11px 14px;
-          width: min(860px, 100%);
-          border-radius: 16px;
+          padding: 7px 10px 6px;
+          border-radius: 12px;
         }
         .apex-home-grid {
-          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-          gap: 12px;
-          align-items: start;
+          gap: 6px 10px;
+        }
+        .apex-home-header {
+          margin-bottom: 2px;
         }
         .apex-home-title {
-          font-size: clamp(20px, 3.6vw, 28px);
+          font-size: clamp(16px, 2.8vw, 22px);
+        }
+        .apex-home-badge {
+          width: 24px;
+          height: 24px;
+          font-size: 11px;
+          border-radius: 7px;
+        }
+        .apex-home-kicker,
+        .apex-home-hint {
+          display: none;
+        }
+        .apex-home-lbl {
+          margin: 3px 0 1px;
+          font-size: 8px;
         }
         .apex-stats-row {
-          margin: 7px 0 7px;
+          margin: 3px 0;
+          gap: 4px;
         }
         .apex-stat-box {
-          padding: 4px 6px;
+          padding: 2px 4px;
         }
+        .apex-stat-lbl { font-size: 7.5px; }
+        .apex-stat-val { font-size: 10.5px; }
         .apex-mode-btn {
-          padding: 6px 4px;
+          padding: 3px 3px;
+          font-size: 9px;
+          flex-direction: row;
+          justify-content: center;
+          gap: 4px;
+        }
+        .apex-mode-icon {
+          width: 12px !important;
+          height: 12px !important;
+        }
+        .apex-home-card .apex-input {
+          padding: 4px 7px;
           font-size: 11px;
         }
         .apex-google-box {
-          padding: 8px 10px;
+          padding: 5px 7px;
         }
         .apex-auth-form {
-          gap: 5px;
-        }
-        .apex-auth-form .apex-input,
-        .apex-home-card .apex-input {
-          padding: 7px 10px;
-          font-size: 12.5px;
+          gap: 3px;
         }
         .apex-auth-btn,
         .apex-google-btn {
-          padding: 7px 9px;
-          font-size: 12px;
+          padding: 4px 7px;
+          font-size: 10.5px;
         }
         .apex-auth-divider {
-          margin: 5px 0;
+          margin: 3px 0;
+          font-size: 8.5px;
         }
-        #apex-enter-btn {
-          margin-top: 8px !important;
-          padding: 10px !important;
-          font-size: 15px !important;
+        .apex-auth-caption {
+          display: none;
         }
-        .apex-home-sub-actions {
-          margin-top: 6px !important;
-          gap: 6px !important;
-        }
-        .apex-home-sub-actions .apex-btn {
-          padding: 7px !important;
-          font-size: 12px !important;
+        .apex-home-actions .apex-btn {
+          padding: 6px 8px !important;
+          font-size: 11.5px !important;
         }
       }
 
@@ -943,15 +1076,15 @@
       <div class="apex-home-card apex-font-sans">
         <div class="apex-home-grid">
           <div class="apex-home-col">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px">
+            <div class="apex-home-header">
               <div style="min-width:0">
-                <div style="font-size:10.5px;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;color:#f87171">Simulador Oficial de Karting</div>
+                <div class="apex-home-kicker">Simulador Oficial de Karting</div>
                 <div class="apex-home-title">APEX KARTING 3D</div>
               </div>
-              <div style="width:44px;height:44px;flex-shrink:0;border-radius:13px;background:linear-gradient(135deg,#dc2626,#7f1d1d);border:1px solid #facc15;display:flex;align-items:center;justify-content:center;font-family:'Chakra Petch',sans-serif;font-weight:800;font-size:17px;color:#fff">AK</div>
+              <div class="apex-home-badge">AK</div>
             </div>
 
-            <label for="apex-pilot-input" style="display:block;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#cbd5e1;margin-top:10px;margin-bottom:4px">Nombre del piloto</label>
+            <label for="apex-pilot-input" class="apex-home-lbl">Nombre del piloto</label>
             <input id="apex-pilot-input" class="apex-input" maxlength="18" placeholder="Ej. Jorge Brito" value="${escapeHtml(state.pilotName)}" />
 
             <div class="apex-stats-row">
@@ -969,38 +1102,40 @@
               </div>
             </div>
 
-            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#cbd5e1">Modo de conducción</div>
+            <div class="apex-home-lbl" style="margin-top:2px">Modo de conducción</div>
             <div class="apex-mode-grid">
               <button type="button" class="apex-mode-btn" data-mode="arrows">
-                <span style="font-size:18px">← →</span>
+                <svg class="apex-mode-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l-6-6 6-6"/><path d="M15 6l6 6-6 6"/></svg>
                 <span>Flechas</span>
               </button>
               <button type="button" class="apex-mode-btn" data-mode="wheel">
-                <span style="font-size:18px">◎</span>
+                <svg class="apex-mode-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.2"/><path d="M3.5 10h17"/><path d="M12 14.2V21"/></svg>
                 <span>Volante</span>
               </button>
               <button type="button" class="apex-mode-btn" data-mode="tilt">
-                <span style="font-size:18px">📱</span>
-                <span>Girar Celular</span>
+                <svg class="apex-mode-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="7" width="16" height="10" rx="2" transform="rotate(-18 12 12)"/><path d="M2 12h1.5M20.5 12H22"/></svg>
+                <span>Girar</span>
               </button>
             </div>
-            <div style="font-size:10.5px;color:#94a3b8;margin-top:6px;text-align:center">En los 3 modos, los pedales <strong>FRENO / GAS</strong> se mantienen a la derecha.</div>
+            <div class="apex-home-hint">En los 3 modos, los pedales <strong>FRENO / GAS</strong> se mantienen a la derecha.</div>
           </div>
 
           <div class="apex-home-col">
             <div id="apex-google-slot" class="apex-google-box"></div>
+          </div>
 
-            <button id="apex-enter-btn" type="button" class="apex-btn apex-btn-primary" style="width:100%;margin-top:12px;padding:12px;font-size:16px">ENTRAR A LA PISTA</button>
-
-            <div class="apex-home-sub-actions" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
-              <button id="apex-home-online-btn" type="button" class="apex-btn apex-btn-green" style="font-size:12.5px;padding:9px">MODO ONLINE</button>
-              <button id="apex-home-creator-btn" type="button" class="apex-btn apex-btn-amber" style="font-size:12.5px;padding:9px">MODO CREADOR</button>
-            </div>
-            <button id="apex-home-custom-btn" type="button" class="apex-btn" style="display:none;width:100%;margin-top:7px;padding:8px;font-size:12px;background:#172030;border-color:rgba(255,255,255,0.16);color:#f8fafc">PISTAS CREADAS</button>
-            <button id="apex-home-install-btn" type="button" class="apex-btn" style="display:none;width:100%;margin-top:7px;padding:8px;font-size:12px;background:rgba(220,38,38,0.14);border-color:rgba(220,38,38,0.45);color:#fecaca">INSTALAR APP</button>
-            <div id="apex-home-install-hint" style="display:none;margin-top:6px;font-size:11px;color:#94a3b8;text-align:center;line-height:1.4">En iOS: pulsa Compartir y elige &ldquo;A&ntilde;adir a pantalla de inicio&rdquo;.</div>
+          <div class="apex-home-actions">
+            <button id="apex-enter-btn" type="button" class="apex-btn apex-btn-primary" style="padding:10px 12px;font-size:14.5px">ENTRAR A LA PISTA</button>
+            <button id="apex-home-online-btn" type="button" class="apex-btn apex-btn-green" style="font-size:12px;padding:9px 8px">MODO ONLINE</button>
+            <button id="apex-home-creator-btn" type="button" class="apex-btn apex-btn-amber" style="font-size:12px;padding:9px 8px">MODO CREADOR</button>
           </div>
         </div>
+
+        <div class="apex-home-extras">
+          <button id="apex-home-custom-btn" type="button" class="apex-btn" style="display:none;background:#172030;border-color:rgba(255,255,255,0.16);color:#f8fafc">PISTAS CREADAS</button>
+          <button id="apex-home-install-btn" type="button" class="apex-btn" style="display:none;background:rgba(220,38,38,0.14);border-color:rgba(220,38,38,0.45);color:#fecaca">INSTALAR APP</button>
+        </div>
+        <div id="apex-home-install-hint" style="display:none;margin-top:4px;font-size:10px;color:#94a3b8;text-align:center;line-height:1.3">En iOS: pulsa Compartir y elige &ldquo;A&ntilde;adir a pantalla de inicio&rdquo;.</div>
       </div>
     `;
 
@@ -1114,23 +1249,25 @@
     const busy = state.googleBusy;
     slot.innerHTML = `
       <form class="apex-auth-form" id="apex-email-auth-form" novalidate>
-        <input
-          id="apex-auth-email"
-          type="email"
-          class="apex-input"
-          placeholder="Correo electrónico"
-          autocomplete="email"
-          value="${escapeHtml(state.authEmailDraft || '')}"
-          ${busy ? 'disabled' : ''}
-        />
-        <input
-          id="apex-auth-password"
-          type="password"
-          class="apex-input"
-          placeholder="Contraseña"
-          autocomplete="current-password"
-          ${busy ? 'disabled' : ''}
-        />
+        <div class="apex-auth-fields">
+          <input
+            id="apex-auth-email"
+            type="email"
+            class="apex-input"
+            placeholder="Correo electrónico"
+            autocomplete="email"
+            value="${escapeHtml(state.authEmailDraft || '')}"
+            ${busy ? 'disabled' : ''}
+          />
+          <input
+            id="apex-auth-password"
+            type="password"
+            class="apex-input"
+            placeholder="Contraseña"
+            autocomplete="current-password"
+            ${busy ? 'disabled' : ''}
+          />
+        </div>
         <div class="apex-auth-actions">
           <button type="submit" class="apex-auth-btn apex-auth-btn-login" id="apex-email-signin" ${busy ? 'disabled' : ''}>
             ${busy && state.authAction === 'signin' ? 'Entrando...' : 'Iniciar sesión'}
@@ -1146,8 +1283,8 @@
         ${GOOGLE_G_SVG}
         <span>${busy && state.authAction === 'google' ? 'Conectando con Google...' : 'Entrar con Google'}</span>
       </button>
-      <div style="font-size:10.5px;color:#94a3b8;text-align:center;margin-top:6px">
-        ${state.googleAvailable ? 'Guarda tus carreras, victorias y mejores vueltas para siempre.' : 'Modo local activo (sin conexión con la nube).'}
+      <div class="apex-auth-caption" style="font-size:9.5px;color:#94a3b8;text-align:center;margin-top:4px;line-height:1.2">
+        ${state.googleAvailable ? 'Guarda tus récords en la nube.' : 'Modo local activo.'}
       </div>
     `;
 
@@ -1303,12 +1440,63 @@
     if (b) b.textContent = fmtTime(state.records.bestLapMs);
   }
 
+  let landscapeBypass = false;
+
   function isPortrait() {
+    if (landscapeBypass) return false;
     const orientType = screen.orientation?.type || '';
+    if (orientType.startsWith('landscape') && window.innerWidth >= window.innerHeight * 0.85) {
+      return false;
+    }
     const active = document.activeElement;
     const typing = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT');
     if (typing && orientType.startsWith('landscape')) return false;
     return window.innerHeight > window.innerWidth;
+  }
+
+  async function forceLandscapeMode() {
+    const docEl = document.documentElement;
+    const reqFs =
+      docEl.requestFullscreen ||
+      docEl.webkitRequestFullscreen ||
+      docEl.msRequestFullscreen;
+
+    if (!document.fullscreenElement && !document.webkitFullscreenElement && reqFs) {
+      try {
+        const res = reqFs.call(docEl, { navigationUI: 'hide' });
+        if (res && typeof res.then === 'function') await res;
+      } catch {
+        try {
+          const res2 = reqFs.call(docEl);
+          if (res2 && typeof res2.then === 'function') await res2;
+        } catch {}
+      }
+    }
+
+    let locked = false;
+    const orient = screen.orientation;
+    if (orient && typeof orient.lock === 'function') {
+      for (const mode of ['landscape', 'landscape-primary', 'landscape-secondary']) {
+        try {
+          await orient.lock(mode);
+          locked = true;
+          break;
+        } catch {}
+      }
+    }
+
+    // Also notify the browser resize & Three.js engine after the rotation settles
+    const settle = () => {
+      updateLandscapeGate();
+      const eng = getEngine();
+      try { eng?.handleResize?.(); } catch {}
+    };
+    settle();
+    setTimeout(settle, 150);
+    setTimeout(settle, 420);
+    setTimeout(settle, 850);
+
+    return locked;
   }
 
   function buildLandscapeGate() {
@@ -1326,36 +1514,59 @@
           <polyline points="8,24 12,29 17,25" stroke="#f87171"/>
         </svg>
       </div>
-      <div class="apex-font-display" style="font-size:clamp(24px,6vw,34px);font-weight:700;font-style:italic;letter-spacing:0.04em;color:#fff;text-transform:uppercase">
+      <div class="apex-font-display" style="font-size:clamp(22px,5.6vw,32px);font-weight:700;font-style:italic;letter-spacing:0.04em;color:#fff;text-transform:uppercase">
         Pon tu pantalla en horizontal
       </div>
-      <div style="max-width:340px;font-size:14px;line-height:1.5;color:#cbd5e1">
-        Para iniciar y ejecutar <strong>Apex Karting 3D</strong> es obligatorio girar el dispositivo a <strong>modo horizontal</strong>.
+      <div style="max-width:340px;font-size:13px;line-height:1.45;color:#cbd5e1">
+        Pulsa el botón para girar la pantalla automáticamente a <strong>modo horizontal</strong> sin activar la rotación del celular.
       </div>
-      <button type="button" id="apex-force-landscape-btn" class="apex-btn apex-btn-primary" style="padding:12px 22px;font-size:14px;margin-top:4px">
+      <button type="button" id="apex-force-landscape-btn" class="apex-btn apex-btn-primary" style="padding:12px 22px;font-size:14px;margin-top:2px">
         ACTIVAR MODO HORIZONTAL
+      </button>
+      <div id="apex-landscape-status" style="max-width:320px;font-size:12px;line-height:1.35;color:#94a3b8;min-height:16px"></div>
+      <button type="button" id="apex-bypass-landscape-btn" class="apex-btn" style="display:none;padding:8px 16px;font-size:12px;background:#172030;border-color:rgba(255,255,255,0.2);color:#e2e8f0">
+        Continuar de todos modos
       </button>
     `;
     document.body.appendChild(gate);
-    gate.querySelector('#apex-force-landscape-btn').addEventListener('click', async () => {
-      try {
-        if (document.documentElement.requestFullscreen) {
-          await document.documentElement.requestFullscreen();
+    const btn = gate.querySelector('#apex-force-landscape-btn');
+    const status = gate.querySelector('#apex-landscape-status');
+    const bypassBtn = gate.querySelector('#apex-bypass-landscape-btn');
+
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      status.textContent = 'Activando pantalla horizontal...';
+      const locked = await forceLandscapeMode();
+      btn.disabled = false;
+      setTimeout(() => {
+        if (isPortrait()) {
+          status.textContent = locked
+            ? 'Pantalla bloqueada en horizontal. Si aún no gira, pulsa Continuar.'
+            : 'Este navegador no permite girar la pantalla automáticamente (iOS/vista previa). Puedes girar el celular o continuar.';
+          bypassBtn.style.display = 'inline-flex';
+        } else {
+          status.textContent = '';
+          bypassBtn.style.display = 'none';
         }
-      } catch {}
-      try {
-        if (screen.orientation && screen.orientation.lock) {
-          await screen.orientation.lock('landscape');
-        }
-      } catch {}
-      updateLandscapeGate();
+      }, 480);
     });
+
+    bypassBtn.addEventListener('click', () => {
+      landscapeBypass = true;
+      updateLandscapeGate();
+      const eng = getEngine();
+      try { eng?.handleResize?.(); } catch {}
+    });
+
     updateLandscapeGate();
   }
 
   function updateLandscapeGate() {
     const gate = document.getElementById('apex-landscape-gate');
     if (!gate) return;
+    if (window.innerWidth > window.innerHeight) {
+      landscapeBypass = false;
+    }
     const portrait = isPortrait();
     gate.classList.toggle('open', portrait);
     if (portrait) {
@@ -2973,6 +3184,8 @@
       if (!hud) return;
       const inRace = !isPortrait() && eng && (eng.phase === 'racing' || eng.phase === 'countdown') && !welcomeOpen && !state.openModal;
       hud.classList.toggle('visible', !!inRace);
+      const vig = document.getElementById('apex-cine-vignette');
+      if (vig) vig.classList.toggle('visible', !!inRace);
       if (micBtn) {
         const showMic = !!inRace && Boolean(eng?.isOnlineRace && state.onlineRoom);
         micBtn.classList.toggle('visible', showMic);
@@ -2986,6 +3199,190 @@
       }
       updatePitRadio(eng, inRace);
     }, 180);
+  }
+
+  // Pro 3D Visual Quality Engine: sharp PCFSoft shadows, max anisotropy, PBR calibration & ACES grading
+  function buildCineVignette() {
+    if (document.getElementById('apex-cine-vignette')) return;
+    const vig = document.createElement('div');
+    vig.id = 'apex-cine-vignette';
+    vig.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(vig);
+  }
+
+  function calibrateTexturesAndMaterials(eng) {
+    if (!eng?.scene || !eng?.renderer) return;
+    const maxAniso = Math.min(eng.renderer.capabilities?.getMaxAnisotropy?.() || 4, 16);
+    const texSlots = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'bumpMap', 'emissiveMap'];
+    const visitedMats = new Set();
+
+    eng.scene.traverse((obj) => {
+      const mats = obj.material ? (Array.isArray(obj.material) ? obj.material : [obj.material]) : null;
+      if (!mats) return;
+      for (const m of mats) {
+        if (!m || visitedMats.has(m)) continue;
+        visitedMats.add(m);
+
+        // Max anisotropic filtering on every texture for crystal-sharp distant asphalt & kerbs
+        for (const slot of texSlots) {
+          const tex = m[slot];
+          if (tex && typeof tex.anisotropy === 'number' && tex.anisotropy < maxAniso) {
+            tex.anisotropy = maxAniso;
+            tex.needsUpdate = true;
+          }
+        }
+
+        // PBR material contrast tuning (only on standard/physical materials)
+        if (!m.isMeshStandardMaterial && !m.isMeshPhysicalMaterial) continue;
+        const metal = typeof m.metalness === 'number' ? m.metalness : 0;
+        const rough = typeof m.roughness === 'number' ? m.roughness : 0.5;
+        let dirty = false;
+
+        if (metal >= 0.65) {
+          // Polished metals: exhausts, rims, chassis tubing, axles
+          m.envMapIntensity = Math.max(m.envMapIntensity || 1, 1.95);
+          if (rough > 0.28) { m.roughness = 0.24; dirty = true; }
+        } else if (m.isMeshPhysicalMaterial || (metal >= 0.08 && rough <= 0.42)) {
+          // Glossy painted fiberglass bodywork & racing helmets
+          m.envMapIntensity = Math.max(m.envMapIntensity || 1, 1.72);
+          if (m.isMeshPhysicalMaterial) {
+            m.clearcoat = 1.0;
+            m.clearcoatRoughness = Math.min(m.clearcoatRoughness ?? 0.08, 0.09);
+          }
+          dirty = true;
+        } else if (rough >= 0.80) {
+          // Matte rubber tires, gravel, grass — kill plastic shine so glossy kart pops
+          m.envMapIntensity = Math.min(m.envMapIntensity || 1, 0.36);
+        } else if (m.normalMap || m.bumpMap) {
+          // Track asphalt & painted kerbs: subtle sky reflection + deeper surface relief
+          m.envMapIntensity = Math.max(m.envMapIntensity || 1, 1.18);
+          if (m.normalScale && typeof m.normalScale.set === 'function' && !m.userData?.__apexNormBoosted) {
+            m.normalScale.set(Math.min(m.normalScale.x * 1.18, 1.65), Math.min(m.normalScale.y * 1.18, 1.65));
+            m.userData = m.userData || {};
+            m.userData.__apexNormBoosted = true;
+          }
+        }
+
+        if (dirty) m.needsUpdate = true;
+      }
+    });
+  }
+
+  function applyProLightingGrade(eng) {
+    if (!eng?.renderer || !eng?.scene) return;
+    const preset = eng.settings?.lighting || 'day';
+    const r = eng.renderer;
+
+    if (!eng.isSoftwareGl) {
+      const targetPr = Math.min(window.devicePixelRatio || 1, window.innerWidth < 900 ? 2 : 2.5);
+      if (Math.abs((r.getPixelRatio?.() || 1) - targetPr) > 0.05) {
+        r.setPixelRatio(targetPr);
+      }
+      r.shadowMap.enabled = true;
+      r.shadowMap.type = 2; // THREE.PCFSoftShadowMap
+    }
+
+    if (eng.sunLight?.shadow) {
+      const cam = eng.sunLight.shadow.camera;
+      if (cam) {
+        cam.left = -26;
+        cam.right = 26;
+        cam.top = 26;
+        cam.bottom = -26;
+        cam.near = 6;
+        cam.far = 165;
+        cam.updateProjectionMatrix?.();
+      }
+      eng.sunLight.shadow.bias = -0.00018;
+      eng.sunLight.shadow.normalBias = 0.014;
+      eng.sunLight.shadow.radius = 1.8;
+    }
+
+    // High-contrast cinematic lighting & cleaner atmospheric depth per preset
+    if (preset === 'day') {
+      eng.sunLight?.color?.set?.('#fff2d4');
+      if (eng.sunLight) eng.sunLight.intensity = 3.35;
+      eng.hemiLight?.color?.set?.('#7ec0ff');
+      eng.hemiLight?.groundColor?.set?.('#3a4630');
+      if (eng.hemiLight) eng.hemiLight.intensity = 0.54;
+      eng.rimLight?.color?.set?.('#93c5fd');
+      if (eng.rimLight) eng.rimLight.intensity = 0.72;
+      if (eng.scene.fog && typeof eng.scene.fog.density === 'number') {
+        eng.scene.fog.density = 0.00095;
+        eng.scene.fog.color?.set?.('#aacae8');
+      }
+      r.toneMappingExposure = 1.12;
+      if (r.domElement) r.domElement.style.filter = 'contrast(1.10) saturate(1.14) brightness(1.01)';
+    } else if (preset === 'sunset') {
+      eng.sunLight?.color?.set?.('#ffaf61');
+      if (eng.sunLight) eng.sunLight.intensity = 3.25;
+      eng.hemiLight?.color?.set?.('#7483bf');
+      eng.hemiLight?.groundColor?.set?.('#2f221d');
+      if (eng.hemiLight) eng.hemiLight.intensity = 0.45;
+      eng.rimLight?.color?.set?.('#fda4af');
+      if (eng.rimLight) eng.rimLight.intensity = 0.78;
+      if (eng.scene.fog && typeof eng.scene.fog.density === 'number') {
+        eng.scene.fog.density = 0.0012;
+      }
+      r.toneMappingExposure = 1.14;
+      if (r.domElement) r.domElement.style.filter = 'contrast(1.12) saturate(1.18) brightness(1.02)';
+    } else {
+      eng.sunLight?.color?.set?.('#dbeafe');
+      if (eng.sunLight) eng.sunLight.intensity = 2.25;
+      if (eng.hemiLight) eng.hemiLight.intensity = 0.40;
+      eng.rimLight?.color?.set?.('#60a5fa');
+      if (eng.rimLight) eng.rimLight.intensity = 0.88;
+      if (eng.scene.fog && typeof eng.scene.fog.density === 'number') {
+        eng.scene.fog.density = 0.0016;
+      }
+      r.toneMappingExposure = 1.22;
+      if (r.domElement) r.domElement.style.filter = 'contrast(1.16) saturate(1.10) brightness(1.06)';
+    }
+  }
+
+  function setupProGraphics() {
+    let tries = 0;
+    const attach = () => {
+      const eng = getEngine();
+      if (!eng || !eng.renderer || !eng.scene) {
+        if (++tries < 40) setTimeout(attach, 250);
+        return;
+      }
+      if (eng.__apexProGraphicsInstalled) return;
+      eng.__apexProGraphicsInstalled = true;
+
+      try {
+        applyProLightingGrade(eng);
+        calibrateTexturesAndMaterials(eng);
+
+        if (typeof eng.applyLightingPreset === 'function') {
+          const origApply = eng.applyLightingPreset.bind(eng);
+          eng.applyLightingPreset = (preset) => {
+            const out = origApply(preset);
+            try {
+              applyProLightingGrade(eng);
+              calibrateTexturesAndMaterials(eng);
+            } catch {}
+            return out;
+          };
+        }
+
+        if (typeof eng.rebuildWorld === 'function') {
+          const origRebuild = eng.rebuildWorld.bind(eng);
+          eng.rebuildWorld = (settings) => {
+            const out = origRebuild(settings);
+            try {
+              calibrateTexturesAndMaterials(eng);
+              applyProLightingGrade(eng);
+            } catch {}
+            return out;
+          };
+        }
+      } catch (err) {
+        console.warn('Pro graphics upgrade skipped:', err?.message || err);
+      }
+    };
+    attach();
   }
 
   function onAuthChanged(evt) {
@@ -3037,16 +3434,21 @@
     buildHomeScreen();
     buildTopBar();
     buildDriveHud();
+    buildCineVignette();
     buildPitRadioBanner();
     buildOnlineMicButton();
     startPhaseLoop();
     loadPilotRecords(state.pilotName);
     loadCustomTracks();
     setupPwaInstall();
+    setupProGraphics();
     // Wait briefly for React engine mount so custom tracks register inside s2/e2
+    let trackTries = 0;
     const retryTracks = setInterval(() => {
       if (window.__APEX_TRACK_API__) {
         loadCustomTracks();
+        clearInterval(retryTracks);
+      } else if (++trackTries >= 40) {
         clearInterval(retryTracks);
       }
     }, 250);
