@@ -7209,11 +7209,14 @@
       const welcomeOpen = welcome && welcome.style.display !== 'none';
       const activeRace = !!(eng && (eng.phase === 'racing' || eng.phase === 'countdown') && !welcomeOpen && !state.openModal);
       const inRaceHud = !isPortrait() && activeRace;
-      if (hud) hud.classList.toggle('visible', inRaceHud);
+      const gpApi = window.__APEX_GAMEPAD__;
+      const touchHidden = gpApi?.shouldHideTouchControls ? gpApi.shouldHideTouchControls() : false;
+      const showTouchHud = inRaceHud && !touchHidden;
+      if (hud) hud.classList.toggle('visible', showTouchHud);
       const vig = document.getElementById('apex-cine-vignette');
       if (vig) vig.classList.toggle('visible', inRaceHud);
       if (micBtn) {
-        const showMic = inRaceHud && Boolean(eng?.isOnlineRace && state.onlineRoom);
+        const showMic = showTouchHud && Boolean(eng?.isOnlineRace && state.onlineRoom);
         micBtn.classList.toggle('visible', showMic);
       }
       if (!inRaceHud && eng?.touchControls) {

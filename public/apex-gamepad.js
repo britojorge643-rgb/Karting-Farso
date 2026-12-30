@@ -2,7 +2,7 @@
   'use strict';
 
   const STORAGE_BINDINGS = 'apex_gamepad_bindings_v1';
-  const STORAGE_TOUCH_VIS = 'apex_touch_controls_mode_v1';
+  const STORAGE_TOUCH_VIS = 'apex_touch_controls_mode_v3';
   const CAMERA_MODES = ['chase', 'helmet', 'nose', 'tv'];
   const TOUCH_VIS_OPTIONS = [
     { value: 'auto', label: 'Automático' },
@@ -215,7 +215,8 @@
   function shouldHideTouchControls() {
     if (touchControlsMode === 'hide') return true;
     if (touchControlsMode === 'show') return false;
-    return activePadIndex !== null && inputMode === 'gamepad';
+    // In Automático mode: remove all on-screen controls & driving hints strictly while a Bluetooth/wired gamepad is connected
+    return activePadIndex !== null;
   }
 
   function releaseTouchPressedStates() {
@@ -232,12 +233,13 @@
 
   function syncInputModeClasses() {
     if (!document.body) return;
-    const gpActive = activePadIndex !== null && inputMode === 'gamepad';
+    const gpActive = activePadIndex !== null;
     const hidden = shouldHideTouchControls();
     const gpMenu = gpActive && !isDrivingNow();
 
     if (lastClassState.hidden !== hidden) {
       document.body.classList.toggle('apex-touch-hidden', hidden);
+      document.body.classList.toggle('apex-touch-visible', !hidden);
       if (hidden) releaseTouchPressedStates();
       lastClassState.hidden = hidden;
     }
@@ -381,7 +383,8 @@
       /* Smooth fade-out/fade-in of all on-screen touch controls */
       body.apex-touch-hidden #apex-drive-hud,
       body.apex-touch-hidden #apex-drive-hud.visible,
-      body.apex-touch-hidden .touch-controls-bar {
+      body.apex-touch-hidden .touch-controls-bar,
+      body.apex-touch-hidden .mobile-dock-pos {
         opacity: 0 !important;
         visibility: hidden !important;
         pointer-events: none !important;
@@ -406,6 +409,7 @@
       /* Ensure touch controls also stay hidden in menu when gamepad is active */
       body.apex-gp-menu #apex-drive-hud,
       body.apex-gp-menu .touch-controls-bar,
+      body.apex-gp-menu .mobile-dock-pos,
       body.apex-gp-menu #apex-online-mic-btn {
         opacity: 0 !important;
         visibility: hidden !important;
@@ -643,7 +647,8 @@
       bar.id = 'apex-gp-hints';
       document.body.appendChild(bar);
     }
-    const show = activePadIndex !== null && inputMode === 'gamepad' && !capturingAction;
+    // Keep the entire race view unobstructed: show gamepad hints only in menus when a gamepad is connected
+    const show = !driving && activePadIndex !== null && !capturingAction;
     if (!show) {
       bar.classList.remove('visible');
       return;
@@ -701,7 +706,7 @@
           activePadIndex = pads[i].index;
           activeBrand = detectBrand(pads[i].id);
           activePadName = cleanPadName(pads[i].id, activeBrand);
-          if (wasNone && hasGamepadActivity(pads[i])) {
+          if (wasNone) {
             inputMode = 'gamepad';
           }
           return pads[i];
@@ -940,7 +945,7 @@
         <div style="margin-bottom:12px;padding:10px 11px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1)">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
             <div style="font-size:12.5px;font-weight:700;color:#f8fafc">Controles en pantalla</div>
-            <div style="font-size:10px;color:#94a3b8">${touchControlsMode === 'auto' ? 'Según último uso' : touchControlsMode === 'show' ? 'Fijos' : 'Ocultos'}</div>
+            <div style="font-size:10px;color:#94a3b8">${touchControlsMode === 'auto' ? 'Se ocultan con mando' : touchControlsMode === 'show' ? 'Fijos' : 'Ocultos'}</div>
           </div>
           <div class="apex-gp-seg" role="radiogroup" aria-label="Controles en pantalla">${touchVisHtml}</div>
         </div>
