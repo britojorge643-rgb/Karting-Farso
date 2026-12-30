@@ -493,6 +493,7 @@ const staticFiles = new Map([
   ['/firebase-applet-config.json', 'firebase-applet-config.json'],
   ['/apex-firebase.js', path.join('public', 'apex-firebase.js')],
   ['/apex-enhancements.js', path.join('public', 'apex-enhancements.js')],
+  ['/fondo-menu.jpg', path.join('public', 'fondo-menu.jpg')],
 ]);
 
 app.get('/', (_req, res) => {

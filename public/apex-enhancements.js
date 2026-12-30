@@ -2,13 +2,65 @@
   'use strict';
 
   const STORAGE_PILOT = 'nombrePiloto';
+  const STORAGE_KART_NUM = 'apexKartNumber';
+  const STORAGE_KART_COLOR = 'apexKartColor';
+  const STORAGE_SUIT_COLOR = 'apexSuitColor';
+  const STORAGE_HELMET_COLOR = 'apexHelmetColor';
+  const STORAGE_PROFILE_REACT = 'apex_karting_3d_progress_v1';
   const STORAGE_CTRL = 'apexControlMode';
   const STORAGE_RECORDS = 'apexPilotRecords';
   const STORAGE_CREATOR_TOKEN = 'apexCreatorToken';
   const STORAGE_CAREER = 'apexWorldTourCareerV1';
 
+  const CUSTOM_COLOR_SWATCHES = [
+    { name: 'Rojo', hex: '#dc2626' },
+    { name: 'Azul', hex: '#2563eb' },
+    { name: 'Blanco', hex: '#f8fafc' },
+    { name: 'Negro', hex: '#18181b' },
+    { name: 'Verde', hex: '#16a34a' },
+    { name: 'Amarillo', hex: '#eab308' },
+    { name: 'Naranja', hex: '#ea580c' },
+    { name: 'Violeta', hex: '#7c3aed' },
+    { name: 'Cian', hex: '#0891b2' },
+    { name: 'Rosa', hex: '#db2777' },
+  ];
+
+  const QUICK_KART_NUMBERS = [1, 7, 14, 23, 44, 55, 88, 99];
+
+  function normalizeKartNumber(val, fallback = 1) {
+    const n = Math.floor(Number(val));
+    if (!Number.isFinite(n) || n < 1 || n > 99) return fallback;
+    return n;
+  }
+
+  function normalizeHexColor(val, fallback = '#dc2626') {
+    const s = String(val || '').trim().toLowerCase();
+    if (/^#[0-9a-f]{6}$/.test(s)) return s;
+    if (/^#[0-9a-f]{3}$/.test(s)) {
+      return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`;
+    }
+    return fallback;
+  }
+
+  function readSavedInitialStyle() {
+    const reactProf = safeReadJson(STORAGE_PROFILE_REACT, null);
+    const rs = reactProf?.customStyle || {};
+    const kartColor = normalizeHexColor(localStorage.getItem(STORAGE_KART_COLOR) || rs.primary, '#dc2626');
+    const suitColor = normalizeHexColor(localStorage.getItem(STORAGE_SUIT_COLOR) || rs.secondary, '#2563eb');
+    const helmetColor = normalizeHexColor(localStorage.getItem(STORAGE_HELMET_COLOR) || rs.accent, '#f8fafc');
+    const kartNumber = normalizeKartNumber(localStorage.getItem(STORAGE_KART_NUM) || rs.number, 7);
+    return { kartColor, suitColor, helmetColor, kartNumber };
+  }
+
+  const _initStyle = readSavedInitialStyle();
+  let isSyncingCustomFromEngine = false;
+
   const state = {
     pilotName: (localStorage.getItem(STORAGE_PILOT) || '').trim() || 'Piloto',
+    kartNumber: _initStyle.kartNumber,
+    kartColor: _initStyle.kartColor,
+    suitColor: _initStyle.suitColor,
+    helmetColor: _initStyle.helmetColor,
     controlMode: localStorage.getItem(STORAGE_CTRL) || 'arrows', // 'arrows' | 'wheel' | 'tilt'
     records: safeReadJson(STORAGE_RECORDS, { name: 'Piloto', races: 0, wins: 0, bestLapMs: null, bestByCircuit: {} }),
     career: null,
@@ -140,6 +192,121 @@
       if (chip) chip.textContent = clean;
     } catch {}
     refreshTopBar();
+  }
+
+  function persistCustomizationStorage() {
+    try {
+      localStorage.setItem(STORAGE_KART_NUM, String(state.kartNumber));
+      localStorage.setItem(STORAGE_KART_COLOR, state.kartColor);
+      localStorage.setItem(STORAGE_SUIT_COLOR, state.suitColor);
+      localStorage.setItem(STORAGE_HELMET_COLOR, state.helmetColor);
+      const raw = localStorage.getItem(STORAGE_PROFILE_REACT);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          parsed.customStyle = {
+            ...(parsed.customStyle || {}),
+            primary: state.kartColor,
+            secondary: state.suitColor,
+            accent: state.helmetColor,
+            number: String(state.kartNumber),
+          };
+          localStorage.setItem(STORAGE_PROFILE_REACT, JSON.stringify(parsed));
+        }
+      }
+    } catch {}
+  }
+
+  function updateHomeCustomUI() {
+    const numInp = document.getElementById('apex-kart-number-input');
+    if (numInp && String(numInp.value) !== String(state.kartNumber)) {
+      numInp.value = String(state.kartNumber);
+    }
+    const kindMap = {
+      kart: state.kartColor,
+      suit: state.suitColor,
+      helmet: state.helmetColor,
+    };
+    document.querySelectorAll('.apex-swatch[data-custom-kind]').forEach((btn) => {
+      const kind = btn.getAttribute('data-custom-kind');
+      const hex = normalizeHexColor(btn.getAttribute('data-color'), '');
+      const active = kind && kindMap[kind] && hex === kindMap[kind].toLowerCase();
+      btn.classList.toggle('active', Boolean(active));
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    document.querySelectorAll('.apex-quick-num-btn[data-quick-num]').forEach((btn) => {
+      const n = normalizeKartNumber(btn.getAttribute('data-quick-num'), -1);
+      const active = n === state.kartNumber;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  }
+
+  function syncCustomToEngine() {
+    persistCustomizationStorage();
+    const eng = getEngine();
+    if (!eng || isSyncingCustomFromEngine) return;
+    const styleObj = {
+      primary: state.kartColor,
+      secondary: state.suitColor,
+      accent: state.helmetColor,
+      number: String(state.kartNumber),
+    };
+    eng.customStyle = styleObj;
+    if (typeof eng.updateCustomization === 'function') {
+      isSyncingCustomFromEngine = true;
+      try {
+        eng.updateCustomization(styleObj, state.pilotName, eng.upgrades || {}, eng.completedCircuits || []);
+      } catch {} finally {
+        isSyncingCustomFromEngine = false;
+      }
+    }
+  }
+
+  function syncKartColor(hex) {
+    const clean = normalizeHexColor(hex, state.kartColor);
+    const changed = clean !== state.kartColor;
+    state.kartColor = clean;
+    persistCustomizationStorage();
+    updateHomeCustomUI();
+    syncCustomToEngine();
+    if (changed) refreshPlayerCustomization();
+    return clean;
+  }
+
+  function syncSuitColor(hex) {
+    const clean = normalizeHexColor(hex, state.suitColor);
+    const changed = clean !== state.suitColor;
+    state.suitColor = clean;
+    persistCustomizationStorage();
+    updateHomeCustomUI();
+    syncCustomToEngine();
+    if (changed) refreshPlayerCustomization();
+    return clean;
+  }
+
+  function syncHelmetColor(hex) {
+    const clean = normalizeHexColor(hex, state.helmetColor);
+    const changed = clean !== state.helmetColor;
+    state.helmetColor = clean;
+    persistCustomizationStorage();
+    updateHomeCustomUI();
+    syncCustomToEngine();
+    if (changed) refreshPlayerCustomization();
+    return clean;
+  }
+
+  function syncKartNumber(val) {
+    const clean = normalizeKartNumber(val, state.kartNumber || 1);
+    const changed = clean !== state.kartNumber;
+    state.kartNumber = clean;
+    persistCustomizationStorage();
+    updateHomeCustomUI();
+    syncCustomToEngine();
+    if (changed) {
+      refreshPlayerCustomization();
+    }
+    return clean;
   }
 
   function setControlMode(mode) {
@@ -419,12 +586,131 @@
         gap: 2px;
         line-height: 1.1;
       }
+      .apex-custom-panel {
+        grid-column: 1 / -1;
+        background: rgba(15, 23, 42, 0.62);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 12px;
+        padding: 8px 10px;
+      }
+      .apex-custom-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px 12px;
+      }
+      .apex-custom-block {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .apex-custom-title {
+        font-family: "Chakra Petch", sans-serif;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #f1f5f9;
+        line-height: 1.1;
+      }
+      .apex-swatch-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 5px;
+      }
+      .apex-swatch {
+        position: relative;
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
+        border: 1.5px solid rgba(255, 255, 255, 0.28);
+        cursor: pointer;
+        padding: 0;
+        transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+        flex-shrink: 0;
+      }
+      .apex-swatch:hover {
+        transform: scale(1.1);
+      }
+      .apex-swatch.active {
+        border: 2px solid #facc15;
+        transform: scale(1.12);
+        box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.35), 0 4px 10px rgba(0, 0, 0, 0.45);
+      }
+      .apex-swatch.active::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 6px;
+        height: 10px;
+        border-right: 2.2px solid #ffffff;
+        border-bottom: 2.2px solid #ffffff;
+        transform: translate(-50%, -60%) rotate(40deg);
+        filter: drop-shadow(0 1px 1px rgba(0,0,0,0.65));
+      }
+      .apex-swatch.is-light.active::after {
+        border-right-color: #0f172a;
+        border-bottom-color: #0f172a;
+        filter: none;
+      }
+      .apex-num-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      #apex-kart-number-input {
+        width: 58px !important;
+        flex: 0 0 58px;
+        padding: 4px 6px !important;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 13px !important;
+        font-weight: 800;
+        text-align: center;
+        border-radius: 8px !important;
+      }
+      .apex-quick-nums {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        flex: 1;
+        min-width: 0;
+      }
+      .apex-quick-num-btn {
+        background: #141a26;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 6px;
+        color: #cbd5e1;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 10.5px;
+        font-weight: 700;
+        padding: 3px 6px;
+        min-width: 28px;
+        cursor: pointer;
+        transition: all 0.12s ease;
+        line-height: 1.2;
+      }
+      .apex-quick-num-btn:hover {
+        border-color: rgba(255, 255, 255, 0.4);
+        color: #ffffff;
+      }
+      .apex-quick-num-btn.active {
+        background: #facc15;
+        border-color: #fef08a;
+        color: #0f172a;
+      }
       @media (max-width: 520px) and (orientation: portrait) {
         .apex-home-card {
           width: min(420px, 100%);
           padding: 12px;
         }
         .apex-home-grid {
+          grid-template-columns: 1fr;
+          gap: 8px;
+        }
+        .apex-custom-grid {
           grid-template-columns: 1fr;
           gap: 8px;
         }
@@ -558,33 +844,53 @@
         100% { transform: rotate(0deg); }
       }
 
-      /* Online Race Floating Voice Chat Mic Toggle */
+      /* Online Race Floating Voice Chat Mic Toggle (compact square with speaking person icon) */
       #apex-online-mic-btn {
         position: fixed;
-        bottom: 18px;
-        left: 50%;
-        transform: translateX(-50%);
+        top: 50%;
+        left: max(12px, env(safe-area-inset-left));
+        transform: translateY(-50%);
         z-index: 9550;
         display: none;
         align-items: center;
-        gap: 6px;
-        padding: 8px 14px;
-        border-radius: 999px;
-        border: 1px solid rgba(255,255,255,0.22);
-        background: rgba(11, 14, 20, 0.88);
+        justify-content: center;
+        width: 42px;
+        height: 42px;
+        padding: 0;
+        border-radius: 10px;
+        border: 1px solid rgba(255,255,255,0.24);
+        background: rgba(11, 14, 20, 0.86);
         color: #f1f5f9;
-        font-family: "Chakra Petch", sans-serif;
-        font-size: 12px;
-        font-weight: 700;
-        letter-spacing: 0.05em;
         cursor: pointer;
-        box-shadow: 0 8px 22px rgba(0,0,0,0.5);
+        box-shadow: 0 6px 18px rgba(0,0,0,0.48);
         backdrop-filter: blur(8px);
         touch-action: manipulation;
+        transition: transform 0.14s ease, background 0.16s ease, border-color 0.16s ease;
+      }
+      #apex-online-mic-btn svg {
+        width: 22px;
+        height: 22px;
+        display: block;
+        pointer-events: none;
+      }
+      #apex-online-mic-btn:active {
+        transform: translateY(-50%) scale(0.93);
       }
       #apex-online-mic-btn.visible { display: inline-flex; }
       #apex-online-mic-btn.active { background: rgba(22, 163, 74, 0.90); border-color: #86efac; color: #fff; }
-      #apex-online-mic-btn.muted { background: rgba(185, 28, 28, 0.88); border-color: #fca5a5; color: #fff; }
+      #apex-online-mic-btn.muted { background: rgba(185, 28, 28, 0.90); border-color: #fca5a5; color: #fff; }
+      @media (max-height: 460px) and (orientation: landscape) {
+        #apex-online-mic-btn {
+          width: 38px;
+          height: 38px;
+          border-radius: 9px;
+          left: max(8px, env(safe-area-inset-left));
+        }
+        #apex-online-mic-btn svg {
+          width: 20px;
+          height: 20px;
+        }
+      }
       .apex-voice-bar {
         display: flex;
         align-items: center;
@@ -668,6 +974,40 @@
         }
         .apex-auth-caption {
           display: none;
+        }
+        .apex-custom-panel {
+          padding: 5px 7px;
+        }
+        .apex-custom-grid {
+          gap: 4px 10px;
+        }
+        .apex-custom-block {
+          gap: 2px;
+        }
+        .apex-custom-title {
+          font-size: 9px;
+        }
+        .apex-swatch {
+          width: 18px;
+          height: 18px;
+          border-radius: 5px;
+        }
+        .apex-swatch.active::after {
+          width: 4px;
+          height: 7px;
+          border-right-width: 2px;
+          border-bottom-width: 2px;
+        }
+        #apex-kart-number-input {
+          width: 46px !important;
+          flex: 0 0 46px;
+          padding: 2px 4px !important;
+          font-size: 11px !important;
+        }
+        .apex-quick-num-btn {
+          font-size: 9px;
+          padding: 2px 4px;
+          min-width: 22px;
         }
         .apex-home-actions .apex-btn {
           padding: 6px 8px !important;
@@ -1280,8 +1620,10 @@
               <div class="apex-home-badge">AK</div>
             </div>
 
-            <label for="apex-pilot-input" class="apex-home-lbl">Nombre del piloto</label>
-            <input id="apex-pilot-input" class="apex-input" maxlength="18" placeholder="Ej. Jorge Brito" value="${escapeHtml(state.pilotName)}" />
+            <div>
+              <label for="apex-pilot-input" class="apex-home-lbl">Nombre del piloto</label>
+              <input id="apex-pilot-input" class="apex-input" maxlength="18" placeholder="Ej. Jorge Brito" value="${escapeHtml(state.pilotName)}" />
+            </div>
 
             <div class="apex-stats-row">
               <div class="apex-stat-box">
@@ -1863,10 +2205,17 @@
     }
     const inp = document.getElementById('apex-pilot-input');
     if (inp) syncPilotToEngine(inp.value);
+    syncCustomToEngine();
     hideHomeScreen();
     if (state.controlMode === 'tilt') enableTilt();
     loadPilotRecords(state.pilotName);
     const eng = getEngine();
+    if (eng) {
+      try {
+        applyGlbToAllKarts(eng);
+        refreshPlayerCustomization();
+      } catch {}
+    }
     if (eng?.audio?.unlock) eng.audio.unlock();
   }
 
@@ -3888,20 +4237,63 @@
     updateOnlineMicButton();
   }
 
+  function getSpeakingIconSvg(mode) {
+    // Compact speaking-person illustration (head + shoulders + sound waves / mute slash)
+    const basePerson =
+      '<circle cx="8.5" cy="7.5" r="3" fill="currentColor"/>' +
+      '<path d="M3.2 19c.2-3.4 2.3-5.6 5.3-5.6s5.1 2.2 5.3 5.6" fill="currentColor"/>';
+    if (mode === 'active') {
+      return (
+        '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+        basePerson +
+        '<path d="M14.8 7.6c1 .9 1 2.5 0 3.4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>' +
+        '<path d="M17.5 5.4c2.1 2 2.1 5.7 0 7.7" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>' +
+        '<path d="M20.2 3.3c3 2.9 3 8.9 0 11.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" opacity="0.85"/>' +
+        '</svg>'
+      );
+    }
+    if (mode === 'muted') {
+      return (
+        '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+        basePerson +
+        '<path d="M15.4 7.2l5 5M20.4 7.2l-5 5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>' +
+        '</svg>'
+      );
+    }
+    return (
+      '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+      '<g opacity="0.78">' +
+      basePerson +
+      '<path d="M15.2 7.8c.9.8.9 2.2 0 3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" opacity="0.55"/>' +
+      '</g>' +
+      '<path d="M4.2 19.6L19.8 4.4" stroke="#f87171" stroke-width="2" stroke-linecap="round"/>' +
+      '</svg>'
+    );
+  }
+
   function updateOnlineMicButton() {
     const btn = document.getElementById('apex-online-mic-btn');
     if (!btn) return;
     if (!state.voiceActive) {
       btn.classList.remove('active', 'muted');
-      btn.textContent = '🎤 VOZ OFF';
+      btn.innerHTML = getSpeakingIconSvg('off');
+      btn.title = 'Activar voz';
+      btn.setAttribute('aria-label', 'Activar micrófono');
+      btn.setAttribute('aria-pressed', 'false');
     } else if (state.voiceMuted) {
       btn.classList.remove('active');
       btn.classList.add('muted');
-      btn.textContent = '🔇 MIC MUDO';
+      btn.innerHTML = getSpeakingIconSvg('muted');
+      btn.title = 'Micrófono silenciado (tocar para hablar)';
+      btn.setAttribute('aria-label', 'Quitar silencio al micrófono');
+      btn.setAttribute('aria-pressed', 'false');
     } else {
       btn.classList.remove('muted');
       btn.classList.add('active');
-      btn.textContent = '🎙️ MIC ON';
+      btn.innerHTML = getSpeakingIconSvg('active');
+      btn.title = 'Micrófono activo (tocar para silenciar)';
+      btn.setAttribute('aria-label', 'Silenciar micrófono');
+      btn.setAttribute('aria-pressed', 'true');
     }
   }
 
@@ -5470,52 +5862,59 @@
     c.width = 512;
     c.height = 512;
     const ctx = c.getContext('2d');
-    ctx.fillStyle = shadeRgb(primaryRgb, 0.92, 4);
+    const lum = 0.299 * primaryRgb.r + 0.587 * primaryRgb.g + 0.114 * primaryRgb.b;
+    const isLight = lum > 195;
+
+    ctx.fillStyle = shadeRgb(primaryRgb, isLight ? 0.99 : 1.0, 0);
     ctx.fillRect(0, 0, 512, 512);
 
-    // Subtle quilted fabric weave shading
-    ctx.fillStyle = 'rgba(0,0,0,0.06)';
-    for (let y = 0; y < 512; y += 16) ctx.fillRect(0, y, 512, 1);
+    // Subtle FIA-style quilted horizontal stitching
+    ctx.fillStyle = isLight ? 'rgba(15,23,42,0.065)' : 'rgba(255,255,255,0.055)';
+    for (let y = 0; y < 512; y += 22) ctx.fillRect(0, y, 512, 2);
 
-    // White front chest racing panel (iconic reference image detail!)
-    ctx.fillStyle = '#e8edf2';
-    ctx.beginPath();
-    ctx.roundRect(166, 86, 180, 290, 24);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(15,23,42,0.22)';
-    ctx.lineWidth = 4;
-    ctx.stroke();
+    // Tonal side panels + crisp vertical racing stripes (wrap around flanks of LatheGeometry)
+    const stripeCol = isLight ? 'rgba(15,23,42,0.82)' : 'rgba(248,250,252,0.88)';
+    const panelShade = isLight ? 'rgba(15,23,42,0.10)' : 'rgba(0,0,0,0.18)';
+    // Side panels centered around u = 0.25 (128) and u = 0.75 (384)
+    ctx.fillStyle = panelShade;
+    ctx.fillRect(92, 0, 72, 512);
+    ctx.fillRect(348, 0, 72, 512);
+    ctx.fillStyle = stripeCol;
+    ctx.fillRect(102, 0, 10, 512);
+    ctx.fillRect(144, 0, 6, 512);
+    ctx.fillRect(362, 0, 6, 512);
+    ctx.fillRect(400, 0, 10, 512);
 
-    // Accent shoulder/side stripes
-    ctx.fillStyle = shadeRgb(accentRgb, 1.0, 10);
-    ctx.fillRect(0, 56, 512, 20);
-    ctx.fillRect(118, 0, 22, 512);
-    ctx.fillRect(372, 0, 22, 512);
-    ctx.fillStyle = 'rgba(255,255,255,0.42)';
-    ctx.fillRect(142, 0, 6, 512);
-    ctx.fillRect(364, 0, 6, 512);
+    // Center accent line if provided (muted so suit color stays dominant)
+    if (accentRgb) {
+      ctx.globalAlpha = 0.38;
+      ctx.fillStyle = shadeRgb(accentRgb, 1.0, 0);
+      ctx.fillRect(114, 0, 10, 512);
+      ctx.fillRect(388, 0, 10, 512);
+      ctx.globalAlpha = 1.0;
+    }
 
-    // Sponsor-style embroidered chest badges
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(192, 148, 56, 26);
-    ctx.fillStyle = '#ef4444';
-    ctx.fillRect(198, 154, 18, 14);
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(220, 156, 22, 10);
+    // Center front zipper seam (u = 0.5 / 256 -> aligned to +Z front on LatheGeometry)
+    ctx.fillStyle = 'rgba(15,23,42,0.78)';
+    ctx.fillRect(252, 0, 8, 512);
+    ctx.fillStyle = 'rgba(226,232,240,0.82)';
+    for (let y = 10; y < 500; y += 8) {
+      ctx.fillRect(254, y, 4, 3);
+    }
 
-    ctx.fillStyle = '#dc2626';
-    ctx.fillRect(268, 150, 54, 22);
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 12px sans-serif';
+    // Waist seam & subtle chest yoke
+    ctx.fillStyle = isLight ? 'rgba(15,23,42,0.22)' : 'rgba(255,255,255,0.22)';
+    ctx.fillRect(0, 72, 512, 4);
+    ctx.fillRect(0, 382, 512, 4);
+
+    // Compact chest patch
+    ctx.fillStyle = isLight ? '#0f172a' : 'rgba(248,250,252,0.92)';
+    ctx.fillRect(280, 150, 66, 20);
+    ctx.fillStyle = isLight ? '#f8fafc' : '#0f172a';
+    ctx.font = 'bold 11px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('APEX', 295, 161);
-
-    // Subtle red/blue collar stripe
-    ctx.fillStyle = '#dc2626';
-    ctx.fillRect(216, 48, 80, 8);
-    ctx.fillStyle = '#2563eb';
-    ctx.fillRect(224, 58, 64, 6);
+    ctx.fillText('APEX', 313, 160);
     return c;
   }
 
@@ -5524,36 +5923,43 @@
     c.width = 512;
     c.height = 256;
     const ctx = c.getContext('2d');
-    ctx.fillStyle = shadeRgb(primaryRgb, 0.96, 8);
+    const lum = 0.299 * primaryRgb.r + 0.587 * primaryRgb.g + 0.114 * primaryRgb.b;
+    const isLight = lum > 195;
+
+    // Pure dominant helmet shell color (vivid white when #f8fafc is selected)
+    ctx.fillStyle = shadeRgb(primaryRgb, 1.0, 0);
     ctx.fillRect(0, 0, 512, 256);
 
-    // Metallic glossy crown sheen
+    // Subtle glossy crown shading (gentle enough so white stays crisp white!)
     const g = ctx.createLinearGradient(0, 0, 0, 256);
-    g.addColorStop(0, 'rgba(255,255,255,0.28)');
-    g.addColorStop(0.42, 'rgba(255,255,255,0.0)');
-    g.addColorStop(1, 'rgba(0,0,0,0.34)');
+    g.addColorStop(0, 'rgba(255,255,255,0.22)');
+    g.addColorStop(0.55, 'rgba(255,255,255,0.0)');
+    g.addColorStop(1, isLight ? 'rgba(15,23,42,0.10)' : 'rgba(0,0,0,0.20)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 512, 256);
 
-    // Bold dual racing stripes sweeping front-to-back across helmet crown & chin (reference image look)
-    ctx.fillStyle = shadeRgb(accentRgb, 1.04, 18);
-    ctx.fillRect(108, 0, 24, 256);
-    ctx.fillRect(142, 0, 24, 256);
-    ctx.fillRect(346, 0, 24, 256);
-    ctx.fillRect(380, 0, 24, 256);
-    ctx.fillStyle = shadeRgb(primaryRgb, 1.15, 65);
-    ctx.fillRect(132, 0, 10, 256);
-    ctx.fillRect(370, 0, 10, 256);
+    // Clean sweeping motorsport pinstripe along helmet sides
+    const pinCol = isLight ? 'rgba(30,41,59,0.55)' : 'rgba(248,250,252,0.42)';
+    ctx.strokeStyle = pinCol;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(0, 108);
+    ctx.quadraticCurveTo(256, 86, 512, 108);
+    ctx.stroke();
+    if (accentRgb && !isLight) {
+      ctx.globalAlpha = 0.34;
+      ctx.strokeStyle = shadeRgb(accentRgb, 1.0, 0);
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(0, 114);
+      ctx.quadraticCurveTo(256, 92, 512, 114);
+      ctx.stroke();
+      ctx.globalAlpha = 1.0;
+    }
 
-    // Sleek racing brow & side accent lines
-    ctx.fillStyle = shadeRgb(accentRgb, 1.0, 12);
-    ctx.fillRect(0, 76, 512, 16);
-    ctx.fillStyle = 'rgba(248,250,252,0.72)';
-    ctx.fillRect(0, 72, 512, 4);
-
-    // Lower dark chin/neck trim band
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 214, 512, 42);
+    // Thin lower neck rubber seal
+    ctx.fillStyle = isLight ? 'rgba(15,23,42,0.78)' : '#0f172a';
+    ctx.fillRect(0, 234, 512, 22);
     return c;
   }
 
@@ -6299,16 +6705,1367 @@
     }
   }
 
+  // --- External GLB kart loader (single fetch, cloned for player & all rivals, driver kept, custom #1-99 plates) ---
+  const PLAYER_GLB_URL = 'https://raw.githubusercontent.com/britojorge643-rgb/Karting-assetes/main/karting.glb';
+  const PLAYER_GLB_TARGET_LENGTH_M = 1.8;
+  const RIVAL_BODY_PALETTE = [
+    { r: 220, g: 38, b: 38 },   // Rojo racing
+    { r: 37, g: 99, b: 235 },   // Azul eléctrico
+    { r: 22, g: 163, b: 74 },   // Verde racing
+    { r: 234, g: 179, b: 8 },   // Amarillo vivo
+    { r: 147, g: 51, b: 234 },  // Púrpura real
+    { r: 8, g: 145, b: 178 },   // Cian
+    { r: 219, g: 39, b: 119 },  // Magenta
+    { r: 101, g: 163, b: 13 },  // Verde lima
+    { r: 226, g: 232, b: 240 }, // Blanco perla
+    { r: 79, g: 70, b: 229 },   // Índigo
+    { r: 13, g: 148, b: 136 },  // Turquesa
+    { r: 190, g: 18, b: 60 },   // Carmesí
+  ];
+
+  // Fallback UV bounding boxes for the two yellow "71" decals in body_color (GLTF UV v=0 is top of image)
+  const FALLBACK_PLATE_BOXES = [
+    { name: 'rear', u0: 0.041, v0: 0.424, u1: 0.146, v1: 0.528, rot: -Math.PI / 2, flipX: true, flipY: false },
+    { name: 'front', u0: 0.575, v0: 0.724, u1: 0.675, v1: 0.826, rot: 0, flipX: false, flipY: true },
+  ];
+
+  let playerGlbCache = null;      // { THREE, templateScene, baseBodyImg, plateBoxes, origBodyMapProps, bodyMatName }
+  let playerGlbPromise = null;    // in-flight load promise
+  let playerGlbFailed = false;    // prevent retry spam after network/parse error
+  let playerBodyTexLive = null;   // track player's active CanvasTexture to dispose on color/number change
+  let playerBodyTexKey = null;    // `${kartNumber}|${kartColor}`
+  let playerDriverKey = null;     // `${suitColor}|${helmetColor}`
+
+  function detectYellowPlateBoxes(baseImg) {
+    try {
+      const W = 512;
+      const H = 512;
+      const cv = document.createElement('canvas');
+      cv.width = W;
+      cv.height = H;
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return FALLBACK_PLATE_BOXES;
+      ctx.drawImage(baseImg, 0, 0, W, H);
+      const data = ctx.getImageData(0, 0, W, H).data;
+
+      const scanRegion = (cfg) => {
+        const xStart = Math.max(0, Math.floor(cfg.su0 * W));
+        const xEnd = Math.min(W - 1, Math.ceil(cfg.su1 * W));
+        const yStart = Math.max(0, Math.floor(cfg.sv0 * H));
+        const yEnd = Math.min(H - 1, Math.ceil(cfg.sv1 * H));
+        let minX = W, minY = H, maxX = -1, maxY = -1, hits = 0;
+        for (let y = yStart; y <= yEnd; y++) {
+          const rowOff = y * W * 4;
+          for (let x = xStart; x <= xEnd; x++) {
+            const idx = rowOff + x * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+            if (r > 180 && g > 155 && b < 115 && (r - b) > 90 && (g - b) > 65) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+              hits++;
+            }
+          }
+        }
+        if (hits < 80 || maxX <= minX || maxY <= minY) return cfg.fallback;
+        return {
+          name: cfg.name,
+          u0: Math.max(0, (minX - 2) / W),
+          v0: Math.max(0, (minY - 2) / H),
+          u1: Math.min(1, (maxX + 3) / W),
+          v1: Math.min(1, (maxY + 3) / H),
+          rot: cfg.rot,
+          flipX: Boolean(cfg.flipX),
+          flipY: Boolean(cfg.flipY),
+        };
+      };
+
+      return [
+        scanRegion({ name: 'rear', su0: 0.02, sv0: 0.39, su1: 0.18, sv1: 0.56, rot: -Math.PI / 2, flipX: true, flipY: false, fallback: FALLBACK_PLATE_BOXES[0] }),
+        scanRegion({ name: 'front', su0: 0.54, sv0: 0.69, su1: 0.72, sv1: 0.86, rot: 0, flipX: false, flipY: true, fallback: FALLBACK_PLATE_BOXES[1] }),
+      ];
+    } catch {
+      return FALLBACK_PLATE_BOXES;
+    }
+  }
+
+  function createKartBodyCanvasTexture(cache, number, tintRgb, isPlayer) {
+    const { THREE, baseBodyImg, plateBoxes, origBodyMapProps } = cache;
+    const size = isPlayer ? 1024 : 512;
+    const cv = document.createElement('canvas');
+    cv.width = size;
+    cv.height = size;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.drawImage(baseBodyImg, 0, 0, size, size);
+
+    // Recolor ONLY orange bodywork pixels with luminance-calibrated shading so chosen color stays true & vibrant
+    if (tintRgb) {
+      try {
+        const imgData = ctx.getImageData(0, 0, size, size);
+        const d = imgData.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const r = d[i];
+          const g = d[i + 1];
+          const b = d[i + 2];
+          const isYellowSticker = r > 180 && g > 155 && b < 115 && (r - b) > 90;
+          if (!isYellowSticker && r >= 48 && r > g * 1.08 && r > b * 1.32 && (r - b) > 22) {
+            const baseLum = 0.299 * r + 0.587 * g + 0.114 * b;
+            const shade = Math.min(1.24, Math.max(0.42, baseLum / 136));
+            d[i] = Math.min(255, Math.round(tintRgb.r * shade));
+            d[i + 1] = Math.min(255, Math.round(tintRgb.g * shade));
+            d[i + 2] = Math.min(255, Math.round(tintRgb.b * shade));
+          }
+        }
+        ctx.putImageData(imgData, 0, 0);
+      } catch {}
+    }
+
+    // Paint crisp white number plates with black border & upright bold black number over every "71" box
+    const numStr = String(normalizeKartNumber(number, 1));
+    const boxes = Array.isArray(plateBoxes) && plateBoxes.length ? plateBoxes : FALLBACK_PLATE_BOXES;
+    for (const box of boxes) {
+      const px = box.u0 * size;
+      const py = box.v0 * size;
+      const pw = (box.u1 - box.u0) * size;
+      const ph = (box.v1 - box.v0) * size;
+      const cx = px + pw * 0.5;
+      const cy = py + ph * 0.5;
+      const pad = Math.max(3, Math.round(Math.min(pw, ph) * 0.08));
+      const plateW = pw + pad * 2;
+      const plateH = ph + pad * 2;
+      const rad = Math.max(2, Math.round(Math.min(plateW, plateH) * 0.08));
+      const borderW = Math.max(2, Math.round(Math.min(plateW, plateH) * 0.075));
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(box.rot || 0);
+      if (box.flipX || box.flipY) {
+        ctx.scale(box.flipX ? -1 : 1, box.flipY ? -1 : 1);
+      }
+
+      // White plate + solid black border (fully covers the yellow 71 sticker underneath)
+      const hw = plateW * 0.5;
+      const hh = plateH * 0.5;
+      ctx.beginPath();
+      ctx.roundRect(-hw, -hh, plateW, plateH, rad);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.lineWidth = borderW;
+      ctx.strokeStyle = '#111111';
+      ctx.stroke();
+
+      // Big bold black kart number (centered, upright, non-mirrored)
+      const fontSize = Math.round(Math.min(plateW, plateH) * (numStr.length > 1 ? 0.62 : 0.72));
+      ctx.fillStyle = '#0d0d0d';
+      ctx.font = `900 ${fontSize}px "Chakra Petch", Impact, "Arial Black", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(numStr, 0, Math.round(fontSize * 0.04));
+
+      ctx.restore();
+    }
+
+    const tex = new THREE.CanvasTexture(cv);
+    tex.flipY = origBodyMapProps?.flipY ?? false;
+    tex.wrapS = origBodyMapProps?.wrapS ?? 1000;
+    tex.wrapT = origBodyMapProps?.wrapT ?? 1000;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = isPlayer ? 4 : 2;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  function loadPlayerGlbTemplate() {
+    if (playerGlbCache) return Promise.resolve(playerGlbCache);
+    if (playerGlbFailed) return Promise.resolve(null);
+    if (playerGlbPromise) return playerGlbPromise;
+
+    playerGlbPromise = (async () => {
+      try {
+        const res = await fetch(PLAYER_GLB_URL, { mode: 'cors', cache: 'default' });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status} ${res.statusText || ''} al descargar ${PLAYER_GLB_URL}`.trim());
+        }
+        const buffer = await res.arrayBuffer();
+        if (!buffer || buffer.byteLength < 12) {
+          throw new Error('Archivo GLB vacío o incompleto');
+        }
+        const [THREE_MOD, loaderMod] = await Promise.all([
+          import('three'),
+          import('three/addons/loaders/GLTFLoader.js'),
+        ]);
+        const GLTFLoader = loaderMod?.GLTFLoader;
+        if (typeof GLTFLoader !== 'function') {
+          throw new Error('GLTFLoader no disponible');
+        }
+        const loader = new GLTFLoader();
+        const gltf = await new Promise((resolve, reject) => {
+          loader.parse(buffer, '', resolve, reject);
+        });
+        if (!gltf?.scene) {
+          throw new Error('El archivo GLB no contiene ninguna escena 3D');
+        }
+
+        // Locate body_color material & base image once (shared across all clones)
+        let baseBodyImg = null;
+        let bodyMatName = 'body_color';
+        let origBodyMapProps = { flipY: false, wrapS: 1000, wrapT: 1000 };
+        gltf.scene.traverse((child) => {
+          if (typeof child.intersectsFrustum !== 'function') {
+            child.intersectsFrustum = () => true;
+          }
+          if (!child.isMesh || !child.material) return;
+          const m = child.material;
+          if ((m.name || '').toLowerCase().includes('body') && m.map?.image && !baseBodyImg) {
+            bodyMatName = m.name;
+            baseBodyImg = m.map.image;
+            origBodyMapProps = {
+              flipY: m.map.flipY,
+              wrapS: m.map.wrapS,
+              wrapT: m.map.wrapT,
+            };
+          }
+        });
+
+        const plateBoxes = baseBodyImg ? detectYellowPlateBoxes(baseBodyImg) : FALLBACK_PLATE_BOXES;
+
+        playerGlbCache = {
+          THREE: THREE_MOD,
+          templateScene: gltf.scene,
+          baseBodyImg,
+          bodyMatName,
+          origBodyMapProps,
+          plateBoxes,
+        };
+        return playerGlbCache;
+      } catch (err) {
+        playerGlbFailed = true;
+        console.error('[Apex GLB Kart] No se pudo cargar el modelo karting.glb:', err);
+        return null;
+      }
+    })();
+
+    return playerGlbPromise;
+  }
+
+  function buildGlbKartInstance(loaded, opts = {}) {
+    const { THREE, templateScene, baseBodyImg, bodyMatName } = loaded;
+    const isPlayer = Boolean(opts.isPlayer);
+    const kartNumber = normalizeKartNumber(opts.kartNumber, 1);
+    const tintRgb = opts.tintRgb || (isPlayer ? hexToRgbObj(state.kartColor) : null);
+
+    // Clone hierarchy sharing the exact BufferGeometries & chassis/engine materials (mobile-friendly!)
+    const model = templateScene.clone(true);
+
+    let bodyMatClone = null;
+    let bodyTex = null;
+    if (baseBodyImg) {
+      bodyTex = createKartBodyCanvasTexture(loaded, kartNumber, tintRgb, isPlayer);
+    }
+
+    // Apply cloned bodywork material ONLY to bodywork meshes (never touch wheels, tires, chassis, seat, or engine!)
+    model.traverse((child) => {
+      if (typeof child.intersectsFrustum !== 'function') {
+        child.intersectsFrustum = () => true;
+      }
+      if (!child.isMesh) return;
+      // Preserve performance on mobile: do not activate new shadows
+      child.castShadow = false;
+      child.receiveShadow = false;
+
+      const mat = child.material;
+      const matName = (mat?.name || '').toLowerCase();
+      if (mat && (matName === (bodyMatName || 'body_color').toLowerCase() || matName.includes('body'))) {
+        if (!bodyMatClone) {
+          bodyMatClone = mat.clone();
+          if (bodyTex) {
+            bodyMatClone.map = bodyTex;
+            bodyMatClone.color?.setHex?.(0xffffff);
+            bodyMatClone.emissive?.setHex?.(0x000000);
+            bodyMatClone.needsUpdate = true;
+          }
+        }
+        child.material = bodyMatClone;
+      }
+    });
+
+    // Normalize orientation (+Z forward), scale (~1.8 m long), centered X/Z, grounded min.y = 0
+    const container = new THREE.Group();
+    container.name = 'apexGlbKartContainer';
+    container.add(model);
+    container.updateMatrixWorld(true);
+
+    let box = new THREE.Box3().setFromObject(model);
+    if (box.isEmpty()) {
+      throw new Error('Bounding box vacío en el modelo GLB');
+    }
+    let size = box.getSize(new THREE.Vector3());
+
+    if (size.x > size.z * 1.15) {
+      model.rotation.y = Math.PI / 2;
+      container.updateMatrixWorld(true);
+      box = new THREE.Box3().setFromObject(model);
+      size = box.getSize(new THREE.Vector3());
+    }
+
+    const currentLength = Math.max(size.x, size.z, 0.001);
+    const scaleFactor = PLAYER_GLB_TARGET_LENGTH_M / currentLength;
+    model.scale.multiplyScalar(scaleFactor);
+    container.updateMatrixWorld(true);
+
+    box = new THREE.Box3().setFromObject(model);
+    const center = box.getCenter(new THREE.Vector3());
+    model.position.x -= center.x;
+    model.position.z -= center.z;
+    model.position.y -= box.min.y;
+    container.updateMatrixWorld(true);
+
+    const glbRoot = new THREE.Group();
+    glbRoot.name = 'apexGlbKartRoot';
+    const bodyPivot = new THREE.Group();
+    bodyPivot.name = 'apexGlbKartBodyPivot';
+    glbRoot.add(bodyPivot);
+    bodyPivot.add(container);
+
+    if (isPlayer) {
+      if (playerBodyTexLive && playerBodyTexLive !== bodyTex) {
+        try { playerBodyTexLive.dispose(); } catch {}
+      }
+      playerBodyTexLive = bodyTex;
+      playerBodyTexKey = `${kartNumber}|${state.kartColor}`;
+    }
+
+    return { glbRoot, bodyPivot, bodyMatClone, bodyTex, kartNumber };
+  }
+
+  // Shared smooth high-segment geometries for realistic rounded racing drivers (cached ONCE for all karts)
+  let realisticDriverGeoCache = null;
+  let realisticDriverTemp = null;
+
+  function getSharedRealisticDriverGeos(THREE) {
+    if (realisticDriverGeoCache) return realisticDriverGeoCache;
+
+    // 1. Sculpted rounded athletic torso (wide shoulders/chest, tapered waist, snug hip base)
+    const torsoPts = [
+      new THREE.Vector2(0.002, 0.00),
+      new THREE.Vector2(0.118, 0.01),
+      new THREE.Vector2(0.132, 0.055),
+      new THREE.Vector2(0.122, 0.12),
+      new THREE.Vector2(0.126, 0.18),
+      new THREE.Vector2(0.146, 0.255),
+      new THREE.Vector2(0.160, 0.315),
+      new THREE.Vector2(0.152, 0.362),
+      new THREE.Vector2(0.112, 0.395),
+      new THREE.Vector2(0.068, 0.415),
+      new THREE.Vector2(0.002, 0.418),
+    ];
+    const torsoGeo = new THREE.LatheGeometry(torsoPts, 32);
+    torsoGeo.rotateY(Math.PI);
+    torsoGeo.scale(1.14, 1.0, 0.80);
+    torsoGeo.computeVertexNormals();
+
+    // 2. Rib protector band wrapping lower torso & flanks smoothly
+    const ribPts = [
+      new THREE.Vector2(0.127, 0.062),
+      new THREE.Vector2(0.134, 0.088),
+      new THREE.Vector2(0.135, 0.152),
+      new THREE.Vector2(0.130, 0.182),
+    ];
+    const ribGeo = new THREE.LatheGeometry(ribPts, 28, Math.PI * 0.24, Math.PI * 1.52);
+    ribGeo.scale(1.17, 1.0, 0.84);
+    ribGeo.computeVertexNormals();
+
+    // 3. Full-face aerodynamic helmet shell (smooth elongated sphere, zero facets)
+    const helmetShellGeo = new THREE.SphereGeometry(0.130, 40, 28);
+    helmetShellGeo.scale(0.93, 1.02, 1.16);
+    helmetShellGeo.computeVertexNormals();
+
+    // 4. Sculpted chin bar (mentonera) blended smoothly into lower front of helmet
+    const chinBarGeo = new THREE.SphereGeometry(0.096, 30, 20);
+    chinBarGeo.scale(1.04, 0.62, 1.12);
+    chinBarGeo.computeVertexNormals();
+
+    // 5. Curved dark reflective visor hugging helmet curvature exactly (+Z front: phi = PI/2)
+    const visorGeo = new THREE.SphereGeometry(
+      0.1328,
+      40,
+      22,
+      Math.PI * 0.14,
+      Math.PI * 0.72,
+      Math.PI * 0.305,
+      Math.PI * 0.255
+    );
+    visorGeo.scale(0.94, 1.025, 1.174);
+    visorGeo.computeVertexNormals();
+
+    // 6. Subtle top visor rubber brow trim
+    const visorBrowGeo = new THREE.SphereGeometry(
+      0.1340,
+      36,
+      8,
+      Math.PI * 0.135,
+      Math.PI * 0.73,
+      Math.PI * 0.288,
+      Math.PI * 0.022
+    );
+    visorBrowGeo.scale(0.942, 1.026, 1.176);
+    visorBrowGeo.computeVertexNormals();
+
+    // 7. Sleek flush aero color stripe centered symmetrically over top crown (+Y)
+    const crownStripeGeo = new THREE.TorusGeometry(0.1288, 0.0115, 14, 34, Math.PI * 0.44);
+    crownStripeGeo.rotateY(Math.PI / 2);
+    crownStripeGeo.rotateX(Math.PI * 0.28);
+    crownStripeGeo.scale(1.65, 1.032, 1.162);
+    crownStripeGeo.computeVertexNormals();
+
+    // 8. Low-profile curved dark aero rear spoiler lip centered on back (-Z) in XZ plane
+    const helmSpoilerGeo = new THREE.TorusGeometry(0.118, 0.0085, 10, 24, Math.PI * 0.42);
+    helmSpoilerGeo.rotateX(Math.PI / 2);
+    helmSpoilerGeo.rotateY(Math.PI * 0.71);
+    helmSpoilerGeo.scale(1.0, 0.85, 1.16);
+    helmSpoilerGeo.computeVertexNormals();
+
+    // 9. Rounded joints & tapered 2-segment limb geometries (unit length along +Y, oriented by Quaternion)
+    const pelvisGeo = new THREE.SphereGeometry(0.142, 26, 18);
+    pelvisGeo.scale(1.12, 0.68, 0.92);
+    pelvisGeo.computeVertexNormals();
+
+    const collarGeo = new THREE.TorusGeometry(0.072, 0.024, 16, 32);
+    collarGeo.rotateX(Math.PI / 2);
+    collarGeo.scale(1.06, 0.95, 1.10);
+
+    const beltGeo = new THREE.TorusGeometry(0.132, 0.0155, 14, 32);
+    beltGeo.rotateX(Math.PI / 2);
+    beltGeo.scale(1.15, 1.0, 0.82);
+
+    const beltBuckleGeo = new THREE.CapsuleGeometry(0.014, 0.032, 8, 14);
+    beltBuckleGeo.rotateZ(Math.PI / 2);
+
+    const zipperGeo = new THREE.CylinderGeometry(0.0052, 0.0052, 0.34, 12);
+    const zipPullGeo = new THREE.SphereGeometry(0.0095, 12, 10);
+
+    const neckSleeveGeo = new THREE.CylinderGeometry(0.056, 0.068, 0.10, 22);
+    const neckSealGeo = new THREE.TorusGeometry(0.098, 0.014, 12, 32);
+    neckSealGeo.rotateX(Math.PI / 2);
+    neckSealGeo.scale(0.95, 1.0, 1.12);
+
+    const visorPivotGeo = new THREE.CylinderGeometry(0.016, 0.016, 0.012, 20);
+    visorPivotGeo.rotateZ(Math.PI / 2);
+
+    const browVentGeo = new THREE.CapsuleGeometry(0.0068, 0.018, 6, 12);
+    const chinVentGeo = new THREE.CapsuleGeometry(0.0085, 0.038, 6, 12);
+    chinVentGeo.rotateZ(Math.PI / 2);
+    const rearVentGeo = new THREE.CapsuleGeometry(0.0062, 0.020, 6, 12);
+
+    const shoulderGeo = new THREE.SphereGeometry(0.062, 22, 16);
+    const elbowGeo = new THREE.SphereGeometry(0.043, 18, 14);
+    const kneeGeo = new THREE.SphereGeometry(0.058, 20, 16);
+    const kneePadGeo = new THREE.SphereGeometry(0.044, 16, 12);
+    kneePadGeo.scale(0.96, 1.15, 0.56);
+
+    const upperArmGeo = new THREE.CylinderGeometry(0.042, 0.051, 1.0, 20);
+    const forearmGeo = new THREE.CylinderGeometry(0.033, 0.042, 1.0, 20);
+    const thighGeo = new THREE.CylinderGeometry(0.056, 0.072, 1.0, 20);
+    const shinGeo = new THREE.CylinderGeometry(0.044, 0.055, 1.0, 20);
+
+    const gloveCuffGeo = new THREE.CylinderGeometry(0.035, 0.038, 0.048, 18);
+    gloveCuffGeo.rotateX(Math.PI / 2);
+    const glovePalmGeo = new THREE.SphereGeometry(0.036, 18, 14);
+    glovePalmGeo.scale(0.84, 1.04, 1.24);
+    const gloveGripGeo = new THREE.TorusGeometry(0.024, 0.0135, 10, 16, Math.PI * 1.15);
+    gloveGripGeo.rotateY(Math.PI / 2);
+    const gloveThumbGeo = new THREE.SphereGeometry(0.0145, 12, 10);
+
+    const bootAnkleGeo = new THREE.CylinderGeometry(0.045, 0.049, 0.082, 18);
+    const bootFootGeo = new THREE.CapsuleGeometry(0.040, 0.115, 10, 18);
+    bootFootGeo.rotateX(Math.PI * 0.48);
+    const bootSoleGeo = new THREE.CapsuleGeometry(0.037, 0.118, 8, 14);
+    bootSoleGeo.rotateX(Math.PI * 0.48);
+    bootSoleGeo.scale(1.06, 0.36, 1.02);
+
+    // Precompute wheel-grip offsets in local space (matched to GLB kart seat & steering column)
+    const wheelCenter = new THREE.Vector3(0, 0.495, 0.215);
+    const colDir = new THREE.Vector3(0, 0.495 - 0.128, 0.215 - 0.588).normalize();
+    const wheelTiltX = Math.atan2(colDir.y, -colDir.z); // ~0.777 rad
+
+    realisticDriverGeoCache = {
+      torsoGeo,
+      ribGeo,
+      helmetShellGeo,
+      chinBarGeo,
+      visorGeo,
+      visorBrowGeo,
+      crownStripeGeo,
+      helmSpoilerGeo,
+      pelvisGeo,
+      collarGeo,
+      beltGeo,
+      beltBuckleGeo,
+      zipperGeo,
+      zipPullGeo,
+      neckSleeveGeo,
+      neckSealGeo,
+      visorPivotGeo,
+      browVentGeo,
+      chinVentGeo,
+      rearVentGeo,
+      shoulderGeo,
+      elbowGeo,
+      kneeGeo,
+      kneePadGeo,
+      upperArmGeo,
+      forearmGeo,
+      thighGeo,
+      shinGeo,
+      gloveCuffGeo,
+      glovePalmGeo,
+      gloveGripGeo,
+      gloveThumbGeo,
+      bootAnkleGeo,
+      bootFootGeo,
+      bootSoleGeo,
+      wheelCenter,
+      wheelTiltX,
+      hipBase: new THREE.Vector3(0, 0.22, -0.18),
+      shoulderL: new THREE.Vector3(-0.168, 0.312, -0.015),
+      shoulderR: new THREE.Vector3(0.168, 0.312, -0.015),
+      gripL: new THREE.Vector3(-0.138, 0.014, -0.022), // 9 o'clock
+      gripR: new THREE.Vector3(0.138, 0.014, -0.022),  // 3 o'clock
+      hipL: new THREE.Vector3(-0.105, 0.215, -0.105),
+      hipR: new THREE.Vector3(0.105, 0.215, -0.105),
+      kneeL: new THREE.Vector3(-0.155, 0.325, 0.285),
+      kneeR: new THREE.Vector3(0.155, 0.325, 0.285),
+      upAxis: new THREE.Vector3(0, 1, 0),
+    };
+
+    realisticDriverTemp = {
+      vA: new THREE.Vector3(),
+      vB: new THREE.Vector3(),
+      vC: new THREE.Vector3(),
+      vD: new THREE.Vector3(),
+      vE: new THREE.Vector3(),
+      vF: new THREE.Vector3(),
+      vDir: new THREE.Vector3(),
+      eWheel: new THREE.Euler(wheelTiltX, 0, 0, 'XYZ'),
+      qWheel: new THREE.Quaternion(),
+      eTorso: new THREE.Euler(0, 0, 0, 'XYZ'),
+      qTorso: new THREE.Quaternion(),
+    };
+
+    return realisticDriverGeoCache;
+  }
+
+  function orientLimbSegment(mesh, startVec, endVec, dirVec, upAxis) {
+    dirVec.subVectors(endVec, startVec);
+    const len = dirVec.length();
+    if (len < 0.001) return;
+    mesh.position.addVectors(startVec, endVec).multiplyScalar(0.5);
+    mesh.scale.set(1, len, 1);
+    dirVec.multiplyScalar(1 / len);
+    mesh.quaternion.setFromUnitVectors(upAxis, dirVec);
+  }
+
+  function getOrBuildDriverTextures(eng, suitRgb, helmetRgb, accentRgb) {
+    const ctors = getThreeCtors(eng);
+    if (!ctors) return null;
+    const maxAniso = Math.min(eng.renderer?.capabilities?.getMaxAnisotropy?.() || 4, 8);
+    if (!eng.__apexKartTexCache) eng.__apexKartTexCache = new Map();
+
+    const sRgb = suitRgb || { r: 37, g: 99, b: 235 };
+    const hRgb = helmetRgb || { r: 248, g: 250, b: 252 };
+    const aRgb = accentRgb || null;
+    const aKey = aRgb ? `${aRgb.r},${aRgb.g},${aRgb.b}` : 'none';
+
+    const suitCacheKey = `suit2|${sRgb.r},${sRgb.g},${sRgb.b}|${aKey}`;
+    let suitTex = eng.__apexKartTexCache.get(suitCacheKey);
+    if (!suitTex) {
+      suitTex = new ctors.CanvasTexture(createRacingSuitCanvas(sRgb, aRgb));
+      applySmoothTexSettings(suitTex, maxAniso, true, 1, 1);
+      eng.__apexKartTexCache.set(suitCacheKey, suitTex);
+    }
+
+    const helmCacheKey = `helm2|${hRgb.r},${hRgb.g},${hRgb.b}|${aKey}`;
+    let helmetTex = eng.__apexKartTexCache.get(helmCacheKey);
+    if (!helmetTex) {
+      helmetTex = new ctors.CanvasTexture(createAeroHelmetCanvas(hRgb, aRgb));
+      applySmoothTexSettings(helmetTex, maxAniso, true, 1, 1);
+      eng.__apexKartTexCache.set(helmCacheKey, helmetTex);
+    }
+
+    const hLum = 0.299 * hRgb.r + 0.587 * hRgb.g + 0.114 * hRgb.b;
+    const stripeHex = hLum > 195 ? 0x1e293b : 0xf8fafc;
+    const sLum = 0.299 * sRgb.r + 0.587 * sRgb.g + 0.114 * sRgb.b;
+    const trimHex = sLum > 195 ? 0x1e293b : 0x111827;
+
+    return { suitTex, helmetTex, stripeHex, trimHex };
+  }
+
+  function buildRealisticDriver(eng, visual, suitRgb, helmetRgb, accentRgb) {
+    const THREE = playerGlbCache?.THREE;
+    if (!THREE || !visual?.chassisTiltGroup) return null;
+    const geos = getSharedRealisticDriverGeos(THREE);
+    const texPack = getOrBuildDriverTextures(eng, suitRgb, helmetRgb, accentRgb);
+    if (!texPack) return null;
+
+    // Materials: cloned per driver (suit + helmet + crown stripe), zero shadow casting for mobile FPS
+    const suitMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      map: texPack.suitTex,
+      roughness: 0.78,
+      metalness: 0.04,
+      sheen: 0.52,
+      sheenRoughness: 0.62,
+      envMapIntensity: 0.9,
+    });
+    const helmetMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      map: texPack.helmetTex,
+      metalness: 0.14,
+      roughness: 0.12,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      envMapIntensity: 1.45,
+    });
+    const stripeMat = new THREE.MeshPhysicalMaterial({
+      color: texPack.stripeHex,
+      metalness: 0.18,
+      roughness: 0.14,
+      clearcoat: 0.95,
+      clearcoatRoughness: 0.05,
+    });
+    const visorMat = new THREE.MeshPhysicalMaterial({
+      color: 0x090d14,
+      metalness: 0.92,
+      roughness: 0.06,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      iridescence: 0.82,
+      iridescenceIOR: 1.42,
+      envMapIntensity: 1.85,
+      side: THREE.DoubleSide,
+    });
+    const darkMat = new THREE.MeshStandardMaterial({
+      color: 0x161920,
+      roughness: 0.62,
+      metalness: 0.16,
+    });
+    const rubberMat = new THREE.MeshStandardMaterial({
+      color: 0x0f1116,
+      roughness: 0.84,
+      metalness: 0.06,
+    });
+    const metalTrimMat = new THREE.MeshStandardMaterial({
+      color: 0xd1d5db,
+      roughness: 0.28,
+      metalness: 0.88,
+    });
+    const gloveMat = new THREE.MeshStandardMaterial({
+      color: 0x181b22,
+      roughness: 0.72,
+      metalness: 0.08,
+    });
+    const bootMat = new THREE.MeshStandardMaterial({
+      color: 0x1a1e26,
+      roughness: 0.56,
+      metalness: 0.12,
+    });
+
+    const mk = (geo, mat) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.castShadow = false;
+      m.receiveShadow = false;
+      return m;
+    };
+
+    const driverRoot = new THREE.Group();
+    driverRoot.name = 'apexRealisticDriver';
+    // Seated snugly inside the GLB bucket seat, aligned to steering wheel & pedals
+    driverRoot.position.set(0, -0.048, -0.028);
+    driverRoot.scale.set(0.96, 0.96, 0.96);
+
+    // Pelvis seated in bucket seat
+    const pelvisMesh = mk(geos.pelvisGeo, suitMat);
+    pelvisMesh.position.set(0, geos.hipBase.y + 0.015, geos.hipBase.z + 0.02);
+    driverRoot.add(pelvisMesh);
+
+    // Torso pivot anchored at hip base (leans naturally in corners & vibrates slightly with speed)
+    const torsoPivot = new THREE.Group();
+    torsoPivot.name = 'apexDriverTorso';
+    torsoPivot.position.copy(geos.hipBase);
+    driverRoot.add(torsoPivot);
+
+    const torsoMesh = mk(geos.torsoGeo, suitMat);
+    torsoPivot.add(torsoMesh);
+
+    const ribMesh = mk(geos.ribGeo, darkMat);
+    torsoPivot.add(ribMesh);
+
+    const beltMesh = mk(geos.beltGeo, rubberMat);
+    beltMesh.position.set(0, 0.095, 0.0);
+    torsoPivot.add(beltMesh);
+
+    const buckleMesh = mk(geos.beltBuckleGeo, metalTrimMat);
+    buckleMesh.position.set(0, 0.095, 0.114);
+    torsoPivot.add(buckleMesh);
+
+    const zipperMesh = mk(geos.zipperGeo, metalTrimMat);
+    zipperMesh.position.set(0, 0.255, 0.116);
+    zipperMesh.rotation.x = -0.115;
+    torsoPivot.add(zipperMesh);
+
+    const zipPullMesh = mk(geos.zipPullGeo, metalTrimMat);
+    zipPullMesh.position.set(0, 0.402, 0.098);
+    torsoPivot.add(zipPullMesh);
+
+    const collarMesh = mk(geos.collarGeo, darkMat);
+    collarMesh.position.set(0, 0.415, -0.008);
+    torsoPivot.add(collarMesh);
+
+    const shoulderLMesh = mk(geos.shoulderGeo, suitMat);
+    shoulderLMesh.position.copy(geos.shoulderL);
+    torsoPivot.add(shoulderLMesh);
+
+    const shoulderRMesh = mk(geos.shoulderGeo, suitMat);
+    shoulderRMesh.position.copy(geos.shoulderR);
+    torsoPivot.add(shoulderRMesh);
+
+    // Full-face helmet assembly (pivots at neck so head turns smoothly into corners)
+    const headGroup = new THREE.Group();
+    headGroup.name = 'apexDriverHead';
+    headGroup.position.set(0, 0.505, -0.014);
+    torsoPivot.add(headGroup);
+
+    const neckSleeve = mk(geos.neckSleeveGeo, rubberMat);
+    neckSleeve.position.set(0, -0.068, 0.004);
+    headGroup.add(neckSleeve);
+
+    const helmetShell = mk(geos.helmetShellGeo, helmetMat);
+    headGroup.add(helmetShell);
+
+    const chinBar = mk(geos.chinBarGeo, helmetMat);
+    chinBar.position.set(0, -0.044, 0.072);
+    chinBar.rotation.x = 0.08;
+    headGroup.add(chinBar);
+
+    const neckSeal = mk(geos.neckSealGeo, rubberMat);
+    neckSeal.position.set(0, -0.092, -0.004);
+    headGroup.add(neckSeal);
+
+    const visor = mk(geos.visorGeo, visorMat);
+    headGroup.add(visor);
+
+    const visorBrow = mk(geos.visorBrowGeo, rubberMat);
+    headGroup.add(visorBrow);
+
+    const crownStripe = mk(geos.crownStripeGeo, stripeMat);
+    headGroup.add(crownStripe);
+
+    // Subtle dark low-profile curved rear aero spoiler lip (never clashes with crown stripe)
+    const helmSpoiler = mk(geos.helmSpoilerGeo, darkMat);
+    helmSpoiler.position.set(0, 0.032, -0.024);
+    helmSpoiler.rotation.x = 0.06;
+    headGroup.add(helmSpoiler);
+
+    const pivotL = mk(geos.visorPivotGeo, metalTrimMat);
+    pivotL.position.set(-0.120, 0.012, 0.018);
+    const pivotR = mk(geos.visorPivotGeo, metalTrimMat);
+    pivotR.position.set(0.120, 0.012, 0.018);
+    headGroup.add(pivotL, pivotR);
+
+    // Sleek recessed brow air intakes, chin vent, and subtle rear exhaust vents
+    const browVentL = mk(geos.browVentGeo, darkMat);
+    browVentL.position.set(-0.038, 0.088, 0.095);
+    browVentL.rotation.set(0.58, -0.22, 0);
+    const browVentR = mk(geos.browVentGeo, darkMat);
+    browVentR.position.set(0.038, 0.088, 0.095);
+    browVentR.rotation.set(0.58, 0.22, 0);
+    const chinVent = mk(geos.chinVentGeo, darkMat);
+    chinVent.position.set(0, -0.056, 0.166);
+    const rearVentL = mk(geos.rearVentGeo, darkMat);
+    rearVentL.position.set(-0.042, 0.096, -0.086);
+    rearVentL.rotation.x = -0.58;
+    const rearVentR = mk(geos.rearVentGeo, darkMat);
+    rearVentR.position.set(0.042, 0.096, -0.086);
+    rearVentR.rotation.x = -0.58;
+    headGroup.add(browVentL, browVentR, chinVent, rearVentL, rearVentR);
+
+    // Articulated 2-segment rounded arms & racing gloves locked at 9 and 3 o'clock
+    const upperArmL = mk(geos.upperArmGeo, suitMat);
+    const forearmL = mk(geos.forearmGeo, suitMat);
+    const elbowL = mk(geos.elbowGeo, suitMat);
+    const upperArmR = mk(geos.upperArmGeo, suitMat);
+    const forearmR = mk(geos.forearmGeo, suitMat);
+    const elbowR = mk(geos.elbowGeo, suitMat);
+    driverRoot.add(upperArmL, forearmL, elbowL, upperArmR, forearmR, elbowR);
+
+    const makeGlove = (sideSign) => {
+      const g = new THREE.Group();
+      const cuff = mk(geos.gloveCuffGeo, gloveMat);
+      cuff.position.set(0, 0, -0.042);
+      const palm = mk(geos.glovePalmGeo, gloveMat);
+      const grip = mk(geos.gloveGripGeo, gloveMat);
+      grip.position.set(0, -0.004, 0.022);
+      const thumb = mk(geos.gloveThumbGeo, gloveMat);
+      thumb.position.set(-sideSign * 0.022, 0.016, 0.014);
+      g.add(cuff, palm, grip, thumb);
+      return g;
+    };
+    const gloveL = makeGlove(-1);
+    const gloveR = makeGlove(1);
+    driverRoot.add(gloveL, gloveR);
+
+    // Articulated 2-segment rounded legs, knees & racing boots resting on pedals
+    const thighL = mk(geos.thighGeo, suitMat);
+    const shinL = mk(geos.shinGeo, suitMat);
+    const kneeLMesh = mk(geos.kneeGeo, suitMat);
+    const kneePadL = mk(geos.kneePadGeo, darkMat);
+    kneePadL.position.set(0, 0.008, 0.036);
+    kneeLMesh.add(kneePadL);
+
+    const thighR = mk(geos.thighGeo, suitMat);
+    const shinR = mk(geos.shinGeo, suitMat);
+    const kneeRMesh = mk(geos.kneeGeo, suitMat);
+    const kneePadR = mk(geos.kneePadGeo, darkMat);
+    kneePadR.position.set(0, 0.008, 0.036);
+    kneeRMesh.add(kneePadR);
+
+    driverRoot.add(thighL, shinL, kneeLMesh, thighR, shinR, kneeRMesh);
+
+    const makeBoot = () => {
+      const bg = new THREE.Group();
+      const ankle = mk(geos.bootAnkleGeo, bootMat);
+      ankle.position.set(0, 0.034, -0.028);
+      const foot = mk(geos.bootFootGeo, bootMat);
+      foot.position.set(0, 0.004, 0.038);
+      const sole = mk(geos.bootSoleGeo, rubberMat);
+      sole.position.set(0, -0.028, 0.038);
+      bg.add(ankle, foot, sole);
+      return bg;
+    };
+    const bootL = makeBoot();
+    const bootR = makeBoot();
+    bootL.position.set(-0.102, 0.175, 0.655);
+    bootR.position.set(0.102, 0.175, 0.655);
+    driverRoot.add(bootL, bootR);
+
+    // Static initial knee/thigh positions (updated dynamically if pedal angle moves)
+    const dir = new THREE.Vector3();
+    kneeLMesh.position.copy(geos.kneeL);
+    kneeRMesh.position.copy(geos.kneeR);
+    orientLimbSegment(thighL, geos.hipL, geos.kneeL, dir, geos.upAxis);
+    orientLimbSegment(thighR, geos.hipR, geos.kneeR, dir, geos.upAxis);
+    orientLimbSegment(shinL, geos.kneeL, bootL.position, dir, geos.upAxis);
+    orientLimbSegment(shinR, geos.kneeR, bootR.position, dir, geos.upAxis);
+
+    visual.chassisTiltGroup.add(driverRoot);
+
+    const drvObj = {
+      root: driverRoot,
+      torsoPivot,
+      headGroup,
+      upperArmL,
+      forearmL,
+      elbowL,
+      upperArmR,
+      forearmR,
+      elbowR,
+      gloveL,
+      gloveR,
+      thighL,
+      shinL,
+      kneeLMesh,
+      thighR,
+      shinR,
+      kneeRMesh,
+      bootL,
+      bootR,
+      suitMat,
+      helmetMat,
+      stripeMat,
+      leanZ: 0,
+      leanX: 0,
+      headYaw: 0,
+      thrSmooth: 0,
+      brkSmooth: 0,
+    };
+    visual.__apexRealisticDriver = drvObj;
+    visual.__apexClonedSuitMat = suitMat;
+    visual.__apexClonedHelmetMat = helmetMat;
+
+    updateRealisticDriverPose(drvObj, 0, 0, 0, 0, 0, 0, 0, 0);
+    return drvObj;
+  }
+
+  function updateRealisticDriverPose(drv, steerAngle, lateralG, longitudinalG, throttle, brake, speedMs, kerbVib, timeSec, phaseOffset = 0) {
+    if (!drv || !realisticDriverGeoCache || !realisticDriverTemp) return;
+    const geos = realisticDriverGeoCache;
+    const tmp = realisticDriverTemp;
+
+    const clampVal = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+    const sAng = Number.isFinite(steerAngle) ? steerAngle : 0;
+    const latG = Number.isFinite(lateralG) ? lateralG : 0;
+    const lonG = Number.isFinite(longitudinalG) ? longitudinalG : 0;
+    const thr = clampVal(Number.isFinite(throttle) ? throttle : 0, 0, 1);
+    const brk = clampVal(Number.isFinite(brake) ? brake : 0, 0, 1);
+    const spd = Math.abs(Number.isFinite(speedMs) ? speedMs : 0);
+    const vib = Number.isFinite(kerbVib) ? kerbVib : 0;
+
+    // Smooth subtle lean in corners, slight pitch on throttle/brake, speed micro-vibration
+    const targetLeanZ = clampVal(latG * 0.055 + sAng * 0.14, -0.14, 0.14);
+    const targetLeanX = clampVal(-lonG * 0.045 + brk * 0.055 - thr * 0.032, -0.075, 0.095);
+    const targetHeadYaw = clampVal(-sAng * 0.65, -0.42, 0.42);
+    drv.leanZ += (targetLeanZ - drv.leanZ) * 0.22;
+    drv.leanX += (targetLeanX - drv.leanX) * 0.22;
+    drv.headYaw += (targetHeadYaw - drv.headYaw) * 0.28;
+    drv.thrSmooth += (thr - drv.thrSmooth) * 0.25;
+    drv.brkSmooth += (brk - drv.brkSmooth) * 0.25;
+
+    const spdFactor = clampVal(spd / 28, 0, 1);
+    const microY = (Math.sin(timeSec * 44 + phaseOffset) * 0.0020 + Math.sin(timeSec * 71 + phaseOffset * 1.4) * 0.0010) * spdFactor + vib * 0.004;
+    const microX = Math.sin(timeSec * 36 + phaseOffset * 2.1) * 0.0012 * spdFactor;
+
+    // Apply torso lean & subtle vibration
+    drv.torsoPivot.position.set(geos.hipBase.x + microX, geos.hipBase.y + microY, geos.hipBase.z);
+    drv.torsoPivot.rotation.set(drv.leanX, 0, drv.leanZ, 'XYZ');
+
+    // Head turns into the corner, subtle counter-tilt & pitch micro-vibration
+    drv.headGroup.rotation.set(
+      vib * 0.9 + Math.sin(timeSec * 52 + phaseOffset) * 0.006 * spdFactor,
+      drv.headYaw,
+      -drv.leanZ * 0.55,
+      'XYZ'
+    );
+
+    // Steering wheel rotation (9 & 3 o'clock hand anchors follow wheel turn without letting go!)
+    const wheelRotZ = sAng * 2.2;
+    tmp.eTorso.set(drv.leanX, 0, drv.leanZ, 'XYZ');
+    tmp.qTorso.setFromEuler(tmp.eTorso);
+    tmp.eWheel.set(geos.wheelTiltX, 0, wheelRotZ, 'XYZ');
+    tmp.qWheel.setFromEuler(tmp.eWheel);
+
+    // World-in-driver-root shoulder positions
+    tmp.vA.copy(geos.shoulderL).applyQuaternion(tmp.qTorso).add(drv.torsoPivot.position);
+    tmp.vB.copy(geos.shoulderR).applyQuaternion(tmp.qTorso).add(drv.torsoPivot.position);
+
+    // World-in-driver-root steering wheel 9 & 3 grip targets
+    tmp.vC.copy(geos.gripL).applyQuaternion(tmp.qWheel).add(geos.wheelCenter);
+    tmp.vD.copy(geos.gripR).applyQuaternion(tmp.qWheel).add(geos.wheelCenter);
+
+    // Natural outward & downward elbow bend
+    tmp.vE.lerpVectors(tmp.vA, tmp.vC, 0.48);
+    tmp.vE.x -= 0.068;
+    tmp.vE.y -= 0.062;
+    tmp.vF.lerpVectors(tmp.vB, tmp.vD, 0.48);
+    tmp.vF.x += 0.068;
+    tmp.vF.y -= 0.062;
+
+    drv.elbowL.position.copy(tmp.vE);
+    drv.elbowR.position.copy(tmp.vF);
+    orientLimbSegment(drv.upperArmL, tmp.vA, tmp.vE, tmp.vDir, geos.upAxis);
+    orientLimbSegment(drv.forearmL, tmp.vE, tmp.vC, tmp.vDir, geos.upAxis);
+    orientLimbSegment(drv.upperArmR, tmp.vB, tmp.vF, tmp.vDir, geos.upAxis);
+    orientLimbSegment(drv.forearmR, tmp.vF, tmp.vD, tmp.vDir, geos.upAxis);
+
+    // Keep gloves firmly gripping the steering wheel rim at 9 and 3 o'clock
+    drv.gloveL.position.copy(tmp.vC);
+    drv.gloveR.position.copy(tmp.vD);
+    drv.gloveL.quaternion.copy(tmp.qWheel);
+    drv.gloveR.quaternion.copy(tmp.qWheel);
+
+    // Subtle pedal boot press animation (right = throttle, left = brake)
+    drv.bootR.position.set(0.102, 0.175, 0.655 + drv.thrSmooth * 0.024);
+    drv.bootR.rotation.x = -0.22 + drv.thrSmooth * 0.28;
+    drv.bootL.position.set(-0.102, 0.175, 0.655 + drv.brkSmooth * 0.022);
+    drv.bootL.rotation.x = -0.20 + drv.brkSmooth * 0.26;
+    orientLimbSegment(drv.shinR, geos.kneeR, drv.bootR.position, tmp.vDir, geos.upAxis);
+    orientLimbSegment(drv.shinL, geos.kneeL, drv.bootL.position, tmp.vDir, geos.upAxis);
+  }
+
+  function applyDistinctDriverColors(eng, visual, suitRgb, helmetRgb, accentRgb) {
+    if (!visual?.chassisTiltGroup || (!suitRgb && !helmetRgb)) return;
+    const texPack = getOrBuildDriverTextures(eng, suitRgb, helmetRgb, accentRgb);
+    if (!texPack) return;
+
+    if (visual.__apexRealisticDriver) {
+      const drv = visual.__apexRealisticDriver;
+      drv.suitMat.color?.setHex?.(0xffffff);
+      drv.suitMat.map = texPack.suitTex;
+      drv.suitMat.needsUpdate = true;
+
+      drv.helmetMat.color?.setHex?.(0xffffff);
+      drv.helmetMat.map = texPack.helmetTex;
+      drv.helmetMat.needsUpdate = true;
+
+      drv.stripeMat.color?.setHex?.(texPack.stripeHex);
+      drv.stripeMat.needsUpdate = true;
+      return;
+    }
+
+    // Fallback: if GLB hasn't loaded yet, tint the old procedural driver gently
+    const ctors = getThreeCtors(eng);
+    if (!ctors) return;
+    const suitMat = visual.__apexClonedSuitMat || new ctors.PhysMat({
+      color: 0xffffff,
+      map: texPack.suitTex,
+      roughness: 0.82,
+      metalness: 0.04,
+      sheen: 0.5,
+      sheenRoughness: 0.65,
+    });
+    suitMat.color?.setHex?.(0xffffff);
+    suitMat.map = texPack.suitTex;
+    suitMat.needsUpdate = true;
+    visual.__apexClonedSuitMat = suitMat;
+
+    visual.chassisTiltGroup.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      const m = obj.material;
+      if (m === suitMat || (m.isMeshPhysicalMaterial && typeof m.sheen === 'number' && m.sheen > 0.2)) {
+        obj.material = suitMat;
+      }
+    });
+
+    if (visual.driverHeadGroup) {
+      const helmetMat = visual.__apexClonedHelmetMat || new ctors.PhysMat({
+        color: 0xffffff,
+        map: texPack.helmetTex,
+        metalness: 0.14,
+        roughness: 0.16,
+        clearcoat: 0.92,
+        clearcoatRoughness: 0.06,
+        envMapIntensity: 1.25,
+      });
+      helmetMat.color?.setHex?.(0xffffff);
+      helmetMat.map = texPack.helmetTex;
+      helmetMat.needsUpdate = true;
+      visual.__apexClonedHelmetMat = helmetMat;
+      for (const ch of visual.driverHeadGroup.children) {
+        if (!ch.isMesh) continue;
+        if (ch.material?.iridescence > 0) continue;
+        if (ch.material?.map || ch.position.y < -0.02 || ch.material === helmetMat) {
+          ch.material = helmetMat;
+        }
+      }
+    }
+  }
+
+  function hideOldProceduralKartKeepDriver(eng, visual, glbRoot, suitRgb, helmetRgb) {
+    if (!visual) return;
+    const tilt = visual.chassisTiltGroup;
+
+    // Keep headlightSpot & its target alive so night illumination keeps working
+    const keepObjs = new Set();
+    if (visual.headlightSpot) {
+      keepObjs.add(visual.headlightSpot);
+      if (visual.headlightSpot.target) keepObjs.add(visual.headlightSpot.target);
+    }
+
+    // Mount our new smooth realistic rounded racing driver (replacing the old boxy procedural driver completely!)
+    if (tilt) {
+      if (!visual.__apexRealisticDriver) {
+        buildRealisticDriver(eng, visual, suitRgb, helmetRgb, null);
+      }
+      if (visual.__apexRealisticDriver?.root) {
+        visual.__apexRealisticDriver.root.visible = true;
+        keepObjs.add(visual.__apexRealisticDriver.root);
+      }
+    }
+
+    // Hide 100% of the old procedural kart chassis, seat, aero, engine, steering column, wheels, and old boxy driver
+    if (tilt) {
+      for (const ch of tilt.children) {
+        if (!keepObjs.has(ch)) {
+          ch.visible = false;
+        }
+      }
+    }
+    if (visual.frontLeftKnuckle) visual.frontLeftKnuckle.visible = false;
+    if (visual.frontRightKnuckle) visual.frontRightKnuckle.visible = false;
+    if (Array.isArray(visual.wheelMeshes)) {
+      for (const wm of visual.wheelMeshes) {
+        if (wm) wm.visible = false;
+      }
+    }
+    if (visual.root) {
+      for (const ch of visual.root.children) {
+        // Keep GLB kart root, chassisTiltGroup (holds realistic driver & headlight), and rival floating name sprites
+        if (ch !== glbRoot && ch !== tilt && !ch.isSprite) {
+          ch.visible = false;
+        }
+      }
+    }
+  }
+
+  function shufflePaletteIndices(len, excludeHex) {
+    const idxs = [];
+    const ex = String(excludeHex || '').toLowerCase();
+    for (let i = 0; i < len; i++) {
+      const sw = CUSTOM_COLOR_SWATCHES[i];
+      if (!sw || sw.hex.toLowerCase() !== ex) idxs.push(i);
+    }
+    for (let i = idxs.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = idxs[i];
+      idxs[i] = idxs[j];
+      idxs[j] = tmp;
+    }
+    return idxs;
+  }
+
+  function ensureRaceKartStyles(eng) {
+    if (!eng || !Array.isArray(eng.karts)) return;
+    if (!(eng.__apexRivalStyles instanceof Map)) {
+      eng.__apexRivalStyles = new Map();
+    }
+    const stylesMap = eng.__apexRivalStyles;
+    const usedNums = new Set([state.kartNumber]);
+    const usedBodyHex = new Set([state.kartColor.toLowerCase()]);
+    const usedSuitHex = new Set([state.suitColor.toLowerCase()]);
+    const usedHelmetHex = new Set([state.helmetColor.toLowerCase()]);
+
+    // Preserve already-assigned rival styles that don't clash with the player
+    for (const [kId, st] of stylesMap.entries()) {
+      if (st && st.number >= 1 && st.number <= 99 && !usedNums.has(st.number)) {
+        usedNums.add(st.number);
+        if (st.bodyHex) usedBodyHex.add(st.bodyHex);
+        if (st.suitHex) usedSuitHex.add(st.suitHex);
+        if (st.helmetHex) usedHelmetHex.add(st.helmetHex);
+      } else {
+        stylesMap.delete(kId);
+      }
+    }
+
+    const pickColor = (usedSet, excludeHex) => {
+      const order = shufflePaletteIndices(CUSTOM_COLOR_SWATCHES.length, excludeHex);
+      for (const idx of order) {
+        const hex = CUSTOM_COLOR_SWATCHES[idx].hex.toLowerCase();
+        if (!usedSet.has(hex)) {
+          usedSet.add(hex);
+          return hex;
+        }
+      }
+      const fallbackHex = CUSTOM_COLOR_SWATCHES[order[0] ?? 0].hex.toLowerCase();
+      return fallbackHex;
+    };
+
+    for (let i = 0; i < eng.karts.length; i++) {
+      const k = eng.karts[i];
+      if (!k?.state || k.state.isPlayer) continue;
+      const key = k.state.id || k.state.name || `rival_${i}`;
+      if (!stylesMap.has(key)) {
+        const numPool = [];
+        for (let n = 1; n <= 99; n++) {
+          if (!usedNums.has(n)) numPool.push(n);
+        }
+        const number = numPool.length
+          ? numPool[Math.floor(Math.random() * numPool.length)]
+          : ((i % 99) + 1);
+        usedNums.add(number);
+
+        const bodyHex = pickColor(usedBodyHex, state.kartColor);
+        const suitHex = pickColor(usedSuitHex, state.suitColor);
+        const helmetHex = pickColor(usedHelmetHex, state.helmetColor);
+        stylesMap.set(key, {
+          number,
+          bodyHex,
+          suitHex,
+          helmetHex,
+          bodyRgb: hexToRgbObj(bodyHex),
+          suitRgb: hexToRgbObj(suitHex),
+          helmetRgb: hexToRgbObj(helmetHex),
+          accentRgb: hexToRgbObj(helmetHex),
+        });
+      }
+    }
+    eng.__apexRivalNumbers = new Map(Array.from(stylesMap.entries()).map(([k, v]) => [k, v.number]));
+  }
+
+  function applyGlbToAllKarts(eng) {
+    if (!eng || !Array.isArray(eng.karts) || playerGlbFailed) return;
+
+    const mountAll = (loaded) => {
+      if (!loaded || !Array.isArray(eng.karts)) return;
+      ensureRaceKartStyles(eng);
+
+      for (let i = 0; i < eng.karts.length; i++) {
+        const entity = eng.karts[i];
+        const visual = entity?.visual;
+        const kState = entity?.state;
+        if (!visual?.root || !kState) continue;
+
+        const isPlayer = Boolean(kState.isPlayer);
+        const key = isPlayer ? '__player__' : (kState.id || kState.name || `rival_${i}`);
+        const rivalStyle = isPlayer ? null : eng.__apexRivalStyles?.get(key);
+        const kartNum = isPlayer ? state.kartNumber : (rivalStyle?.number || ((i % 99) + 1));
+
+        // Update player customization live if already mounted and anything changed
+        if (visual.__apexGlbApplied && visual.__apexGlbInstance) {
+          if (isPlayer) {
+            const wantBodyKey = `${state.kartNumber}|${state.kartColor}`;
+            const wantDrvKey = `${state.suitColor}|${state.helmetColor}`;
+            if (playerBodyTexKey !== wantBodyKey || playerDriverKey !== wantDrvKey || visual.__apexGlbInstance.kartNumber !== state.kartNumber || visual.__apexGlbInstance.kartColor !== state.kartColor) {
+              refreshPlayerCustomization();
+            }
+          }
+          continue;
+        }
+
+        const bodyRgb = isPlayer ? hexToRgbObj(state.kartColor) : (rivalStyle?.bodyRgb || RIVAL_BODY_PALETTE[i % RIVAL_BODY_PALETTE.length]);
+        const suitRgb = isPlayer ? hexToRgbObj(state.suitColor) : (rivalStyle?.suitRgb || RIVAL_BODY_PALETTE[(i + 2) % RIVAL_BODY_PALETTE.length]);
+        const helmetRgb = isPlayer ? hexToRgbObj(state.helmetColor) : (rivalStyle?.helmetRgb || RIVAL_BODY_PALETTE[(i + 5) % RIVAL_BODY_PALETTE.length]);
+
+        try {
+          const instance = buildGlbKartInstance(loaded, { isPlayer, kartNumber: kartNum, tintRgb: bodyRgb });
+          visual.root.add(instance.glbRoot);
+          hideOldProceduralKartKeepDriver(eng, visual, instance.glbRoot, suitRgb, helmetRgb);
+          applyDistinctDriverColors(eng, visual, suitRgb, helmetRgb, null);
+          if (isPlayer) {
+            playerDriverKey = `${state.suitColor}|${state.helmetColor}`;
+          }
+          visual.__apexGlbApplied = true;
+          visual.__apexGlbInstance = instance;
+          visual.__apexKartNumber = kartNum;
+        } catch (err) {
+          console.error('[Apex GLB Kart] Error al montar kart GLB:', err);
+        }
+      }
+    };
+
+    if (playerGlbCache) {
+      mountAll(playerGlbCache);
+      return;
+    }
+
+    if (eng.__apexGlbBatchLoading) return;
+    eng.__apexGlbBatchLoading = true;
+    loadPlayerGlbTemplate()
+      .then((loaded) => {
+        eng.__apexGlbBatchLoading = false;
+        mountAll(loaded);
+      })
+      .catch((err) => {
+        eng.__apexGlbBatchLoading = false;
+        playerGlbFailed = true;
+        console.error('[Apex GLB Kart] Error cargando karting.glb:', err);
+      });
+  }
+
+  function refreshPlayerCustomization() {
+    const eng = getEngine();
+    if (!eng || !Array.isArray(eng.karts)) return;
+    const playerEntity = eng.karts.find((k) => k?.state?.isPlayer);
+    const visual = playerEntity?.visual;
+    if (!visual) return;
+
+    const wantBodyKey = `${state.kartNumber}|${state.kartColor}`;
+    const wantDrvKey = `${state.suitColor}|${state.helmetColor}`;
+
+    // Update bodywork color & number plate on loaded GLB
+    const inst = visual.__apexGlbInstance;
+    if (playerGlbCache && inst?.bodyMatClone && (playerBodyTexKey !== wantBodyKey || inst.kartNumber !== state.kartNumber || inst.kartColor !== state.kartColor)) {
+      try {
+        const nextTex = createKartBodyCanvasTexture(playerGlbCache, state.kartNumber, hexToRgbObj(state.kartColor), true);
+        if (nextTex) {
+          inst.bodyMatClone.map = nextTex;
+          inst.bodyMatClone.color?.setHex?.(0xffffff);
+          inst.bodyMatClone.emissive?.setHex?.(0x000000);
+          inst.bodyMatClone.needsUpdate = true;
+          if (playerBodyTexLive && playerBodyTexLive !== nextTex) {
+            try { playerBodyTexLive.dispose(); } catch {}
+          }
+          playerBodyTexLive = nextTex;
+          playerBodyTexKey = wantBodyKey;
+          inst.bodyTex = nextTex;
+          inst.kartNumber = state.kartNumber;
+          inst.kartColor = state.kartColor;
+          visual.__apexKartNumber = state.kartNumber;
+        }
+      } catch (err) {
+        console.error('[Apex GLB Kart] Error actualizando carrocería/placa:', err);
+      }
+    }
+
+    // Update driver suit & helmet colors live
+    try {
+      applyDistinctDriverColors(
+        eng,
+        visual,
+        hexToRgbObj(state.suitColor),
+        hexToRgbObj(state.helmetColor),
+        null
+      );
+      playerDriverKey = wantDrvKey;
+    } catch (err) {
+      console.error('[Apex GLB Kart] Error actualizando traje/casco:', err);
+    }
+  }
+
+  function refreshPlayerKartNumber() {
+    refreshPlayerCustomization();
+  }
+
+  function syncAllGlbVisuals(eng) {
+    if (!eng?.karts) return;
+    const tSec = Number.isFinite(eng.simClockSec) ? eng.simClockSec : (performance.now() * 0.001);
+    for (let i = 0; i < eng.karts.length; i++) {
+      const entity = eng.karts[i];
+      const visual = entity?.visual;
+      const kState = entity?.state;
+      const inst = visual?.__apexGlbInstance;
+      if (inst?.bodyPivot && visual?.chassisTiltGroup) {
+        inst.bodyPivot.rotation.set(
+          visual.chassisTiltGroup.rotation.x,
+          0,
+          visual.chassisTiltGroup.rotation.z
+        );
+        inst.bodyPivot.position.y = visual.chassisTiltGroup.position.y;
+      }
+
+      const drv = visual?.__apexRealisticDriver;
+      if (drv) {
+        // Keep Helmet-cam view unobstructed by syncing head visibility with engine flag
+        drv.headGroup.visible = visual.driverHeadGroup ? visual.driverHeadGroup.visible : true;
+        if (kState) {
+          updateRealisticDriverPose(
+            drv,
+            kState.steerAngle || 0,
+            kState.lateralG || 0,
+            kState.longitudinalG || 0,
+            kState.throttle || 0,
+            kState.brake || 0,
+            kState.speedMs || 0,
+            kState.kerbVibration || 0,
+            tSec,
+            i * 1.37
+          );
+        }
+      }
+    }
+  }
+
   function upgradeAllKartsVisuals(eng) {
     if (!eng?.scene || !Array.isArray(eng?.karts)) return;
     const ctors = getThreeCtors(eng);
     if (!ctors) return;
     for (let i = 0; i < eng.karts.length; i++) {
       try {
-        upgradeSingleKart(eng, eng.karts[i], ctors);
+        // Keep suit/helmet upgrades & fallback procedural kart until GLB is ready
+        if (!playerGlbCache) {
+          upgradeSingleKart(eng, eng.karts[i], ctors);
+        }
       } catch (err) {
         console.warn('Kart upgrade skipped:', err?.message || err);
       }
+    }
+    try {
+      applyGlbToAllKarts(eng);
+    } catch (err) {
+      console.error('[Apex GLB Kart] Error iniciando carga GLB:', err);
     }
   }
 
@@ -6470,6 +8227,421 @@
     }
   }
 
+  // ─────────────────────────────────────────────────────────────────────────────
+  // 3D Garage Turntable Showcase (auto-rotate + drag-to-rotate + studio framing)
+  // ─────────────────────────────────────────────────────────────────────────────
+  const GARAGE_DEFAULT_YAW = 0.58;
+  const GARAGE_PLATFORM_TOP_Y = 0.056;
+  const garageState = (window.__apexGarageState = window.__apexGarageState || {
+    yaw: GARAGE_DEFAULT_YAW,
+    dragging: false,
+    lastX: 0,
+    lastDragAt: 0,
+    velocity: 0,
+    wasActive: false,
+  });
+
+  window.__apexGarageControls = {
+    startDrag(clientX) {
+      garageState.dragging = true;
+      garageState.lastX = Number(clientX) || 0;
+      garageState.lastDragAt = performance.now();
+      garageState.velocity = 0;
+    },
+    moveDrag(clientX) {
+      if (!garageState.dragging) return;
+      const x = Number(clientX) || 0;
+      const dx = x - garageState.lastX;
+      garageState.lastX = x;
+      const dYaw = dx * 0.011;
+      garageState.yaw += dYaw;
+      garageState.velocity = dYaw;
+      garageState.lastDragAt = performance.now();
+    },
+    endDrag() {
+      garageState.dragging = false;
+      garageState.lastDragAt = performance.now();
+    },
+    resetYaw() {
+      garageState.yaw = GARAGE_DEFAULT_YAW;
+      garageState.velocity = 0;
+      garageState.dragging = false;
+      garageState.lastDragAt = 0;
+    },
+  };
+
+  function makeCylinderDiscGeo(ctors, rTop, rBot, yTop, yBot, segs, capTop = true) {
+    const pos = [];
+    const uvs = [];
+    const idx = [];
+    // Side skirt
+    const sideBase = pos.length / 3;
+    for (let i = 0; i <= segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      const u = i / segs;
+      pos.push(c * rTop, yTop, s * rTop);
+      uvs.push(u, 1);
+      pos.push(c * rBot, yBot, s * rBot);
+      uvs.push(u, 0);
+    }
+    for (let i = 0; i < segs; i++) {
+      const k = sideBase + i * 2;
+      idx.push(k, k + 2, k + 1);
+      idx.push(k + 1, k + 2, k + 3);
+    }
+    // Optional top cap (outward +Y normal)
+    if (capTop) {
+      const centerIdx = pos.length / 3;
+      pos.push(0, yTop, 0);
+      uvs.push(0.5, 0.5);
+      const ringBase = pos.length / 3;
+      for (let i = 0; i <= segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        const c = Math.cos(a);
+        const s = Math.sin(a);
+        pos.push(c * rTop, yTop, s * rTop);
+        uvs.push(0.5 + c * 0.5, 0.5 + s * 0.5);
+      }
+      for (let i = 0; i < segs; i++) {
+        idx.push(centerIdx, ringBase + i + 1, ringBase + i);
+      }
+    }
+    return makeGeoFromBuffers(ctors, pos, uvs, idx);
+  }
+
+  function makeFlatRingGeo(ctors, rIn, rOut, y, segs) {
+    const pos = [];
+    const uvs = [];
+    const idx = [];
+    for (let i = 0; i <= segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      pos.push(c * rIn, y, s * rIn);
+      uvs.push(0.5 + c * (rIn / rOut) * 0.5, 0.5 + s * (rIn / rOut) * 0.5);
+      pos.push(c * rOut, y, s * rOut);
+      uvs.push(0.5 + c * 0.5, 0.5 + s * 0.5);
+    }
+    for (let i = 0; i < segs; i++) {
+      const k = i * 2;
+      idx.push(k, k + 3, k + 1);
+      idx.push(k, k + 2, k + 3);
+    }
+    return makeGeoFromBuffers(ctors, pos, uvs, idx);
+  }
+
+  function createGarageTopTexture(ctors) {
+    const size = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const cx = size / 2;
+    const cy = size / 2;
+
+    // Dark brushed workshop metallic disc
+    const bg = ctx.createRadialGradient(cx, cy, 12, cx, cy, size * 0.5);
+    bg.addColorStop(0.0, '#1e2531');
+    bg.addColorStop(0.45, '#151b24');
+    bg.addColorStop(0.84, '#0f141c');
+    bg.addColorStop(1.0, '#273242');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, size, size);
+
+    // Subtle concentric brushed grooves
+    for (let r = 24; r < size * 0.49; r += 6) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.strokeStyle = r % 24 === 0 ? 'rgba(226,232,240,0.065)' : 'rgba(148,163,184,0.025)';
+      ctx.lineWidth = r % 48 === 0 ? 1.5 : 1;
+      ctx.stroke();
+    }
+
+    // Subtle radial sheen wedges (makes slow rotation clearly visible!)
+    for (let i = 0; i < 4; i++) {
+      const a0 = i * (Math.PI / 2) - 0.18;
+      const a1 = a0 + 0.36;
+      const g = ctx.createLinearGradient(
+        cx + Math.cos(a0) * 60,
+        cy + Math.sin(a0) * 60,
+        cx + Math.cos(a1) * 240,
+        cy + Math.sin(a1) * 240
+      );
+      g.addColorStop(0, 'rgba(255,255,255,0)');
+      g.addColorStop(0.5, 'rgba(226,232,240,0.05)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, size * 0.49, a0, a1);
+      ctx.closePath();
+      ctx.fillStyle = g;
+      ctx.fill();
+    }
+
+    // Subtle perimeter index ticks
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * Math.PI * 2;
+      const major = i % 9 === 0;
+      const r0 = major ? size * 0.415 : size * 0.44;
+      const r1 = size * 0.468;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+      ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+      ctx.strokeStyle = major ? 'rgba(250,204,21,0.55)' : 'rgba(226,232,240,0.16)';
+      ctx.lineWidth = major ? 2.5 : 1.2;
+      ctx.stroke();
+    }
+
+    // Inner subtle ring
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.39, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(226,232,240,0.14)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    const tex = new ctors.CanvasTexture(canvas);
+    tex.colorSpace = 'srgb';
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  function createGarageHaloTexture(ctors) {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const c = size / 2;
+    const g = ctx.createRadialGradient(c, c, c * 0.62, c, c, c);
+    g.addColorStop(0.0, 'rgba(0,0,0,0.52)');
+    g.addColorStop(0.32, 'rgba(186,230,253,0.22)');
+    g.addColorStop(0.58, 'rgba(56,189,248,0.08)');
+    g.addColorStop(1.0, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+    const tex = new ctors.CanvasTexture(canvas);
+    tex.colorSpace = 'srgb';
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  let cachedGaragePlatform = null;
+
+  function ensureGaragePlatform(eng) {
+    if (cachedGaragePlatform) {
+      if (cachedGaragePlatform.parent !== eng.scene) {
+        eng.scene.add(cachedGaragePlatform);
+      }
+      return cachedGaragePlatform;
+    }
+    const ctors = getThreeCtors(eng);
+    if (!ctors) return null;
+
+    const root = new ctors.Group();
+    root.name = 'apexGaragePlatform';
+
+    const spinGroup = new ctors.Group();
+    spinGroup.name = 'apexGaragePlatformSpin';
+    root.add(spinGroup);
+
+    const topTex = createGarageTopTexture(ctors);
+    const topMat = new ctors.StdMat({
+      color: 0xffffff,
+      map: topTex,
+      roughness: 0.34,
+      metalness: 0.58,
+      envMapIntensity: 1.0,
+    });
+    const topGeo = makeCylinderDiscGeo(ctors, 1.46, 1.48, GARAGE_PLATFORM_TOP_Y, GARAGE_PLATFORM_TOP_Y - 0.008, 72, true);
+    const topMesh = new ctors.Mesh(topGeo, topMat);
+    topMesh.receiveShadow = true;
+    spinGroup.add(topMesh);
+
+    const skirtMat = new ctors.StdMat({
+      color: 0x1e293b,
+      roughness: 0.28,
+      metalness: 0.82,
+      envMapIntensity: 1.2,
+    });
+    const skirtGeo = makeCylinderDiscGeo(ctors, 1.48, 1.59, GARAGE_PLATFORM_TOP_Y - 0.004, 0.0, 72, false);
+    const skirtMesh = new ctors.Mesh(skirtGeo, skirtMat);
+    root.add(skirtMesh);
+
+    // Bright subtle ice-white/cyan glowing rim ring
+    const glowMat = new ctors.StdMat({
+      color: 0xf8fafc,
+      emissive: 0xbae6fd,
+      emissiveIntensity: 2.1,
+      roughness: 0.2,
+      metalness: 0.1,
+      side: 2,
+    });
+    const glowRingGeo = makeFlatRingGeo(ctors, 1.455, 1.505, GARAGE_PLATFORM_TOP_Y + 0.002, 72);
+    const glowRing = new ctors.Mesh(glowRingGeo, glowMat);
+    root.add(glowRing);
+
+    // Outer polished bevel collar
+    const outerMat = new ctors.StdMat({
+      color: 0x334155,
+      roughness: 0.26,
+      metalness: 0.85,
+      side: 2,
+    });
+    const outerRingGeo = makeFlatRingGeo(ctors, 1.52, 1.61, 0.012, 72);
+    const outerRing = new ctors.Mesh(outerRingGeo, outerMat);
+    root.add(outerRing);
+
+    // Soft grounded floor halo
+    const haloTex = createGarageHaloTexture(ctors);
+    const haloMat = new ctors.StdMat({
+      color: 0xffffff,
+      map: haloTex,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      roughness: 1.0,
+      metalness: 0.0,
+      side: 2,
+    });
+    const haloGeo = makeFlatRingGeo(ctors, 1.28, 2.02, 0.005, 64);
+    const haloMesh = new ctors.Mesh(haloGeo, haloMat);
+    root.add(haloMesh);
+
+    root.visible = false;
+    root.userData.spinGroup = spinGroup;
+    root.userData.glowMat = glowMat;
+    cachedGaragePlatform = root;
+    eng.scene.add(root);
+    return root;
+  }
+
+  function restoreRivalKartsVisibility(eng) {
+    if (!eng?.karts) return;
+    for (let i = 0; i < eng.karts.length; i++) {
+      const vr = eng.karts[i]?.visual?.root;
+      if (vr && vr.__apexHiddenForGarage) {
+        vr.visible = true;
+        vr.__apexHiddenForGarage = false;
+      }
+    }
+  }
+
+  function syncGarageTurntable(eng, dtRaw) {
+    if (!eng?.scene || !Array.isArray(eng.karts)) return;
+    const isGarage = eng.phase === 'menu' && eng.menuCameraView === 'garage';
+    const dt = Math.min(Math.max(Number(dtRaw) || 0.016, 0.001), 0.1);
+
+    if (!isGarage) {
+      if (garageState.wasActive) {
+        garageState.wasActive = false;
+        garageState.dragging = false;
+        if (cachedGaragePlatform) cachedGaragePlatform.visible = false;
+        restoreRivalKartsVisibility(eng);
+      }
+      return;
+    }
+
+    const playerEntity = eng.karts.find((k) => k?.state?.isPlayer);
+    if (!playerEntity?.visual?.root || !playerEntity?.state) return;
+
+    const now = performance.now();
+    if (!garageState.wasActive) {
+      garageState.wasActive = true;
+      garageState.dragging = false;
+      garageState.velocity = 0;
+      garageState.lastDragAt = 0;
+    }
+
+    // Hide rivals so turntable is a clean solo showcase
+    for (let i = 0; i < eng.karts.length; i++) {
+      const e = eng.karts[i];
+      if (!e?.state?.isPlayer && e?.visual?.root && e.visual.root.visible) {
+        e.visual.root.visible = false;
+        e.visual.root.__apexHiddenForGarage = true;
+      }
+    }
+
+    // Auto-rotate slowly when idle, or glide with subtle drag inertia
+    if (!garageState.dragging) {
+      if (Math.abs(garageState.velocity) > 0.0004) {
+        garageState.yaw += garageState.velocity;
+        garageState.velocity *= Math.exp(-6.5 * dt);
+      } else if (now - garageState.lastDragAt > 950) {
+        garageState.yaw += dt * 0.34;
+      }
+    }
+
+    const pState = playerEntity.state;
+    const pVisual = playerEntity.visual;
+    const baseHeading = Number.isFinite(pState.heading) ? pState.heading : 0;
+
+    // Position platform directly under player kart & gently pulse rim glow
+    const platform = ensureGaragePlatform(eng);
+    if (platform) {
+      platform.visible = true;
+      platform.position.set(pState.pos.x, pState.pos.y, pState.pos.z);
+      if (platform.userData.spinGroup) {
+        platform.userData.spinGroup.rotation.y = garageState.yaw;
+      }
+      if (platform.userData.glowMat) {
+        platform.userData.glowMat.emissiveIntensity = 1.9 + Math.sin(now * 0.0022) * 0.28;
+      }
+    }
+
+    // Lift kart cleanly onto top of turntable and rotate kart + driver together
+    pVisual.root.visible = true;
+    pVisual.root.position.set(pState.pos.x, pState.pos.y + GARAGE_PLATFORM_TOP_Y, pState.pos.z);
+    pVisual.root.rotation.y = baseHeading + garageState.yaw;
+
+    // Keep steering slightly turned and subtle studio chassis grounding
+    if (pVisual.chassisTiltGroup) {
+      pVisual.chassisTiltGroup.rotation.x = 0;
+      pVisual.chassisTiltGroup.rotation.z = 0;
+    }
+
+    // Hero 3/4 camera framing: shifts lookAt to camera-right so kart sits cleanly left of center
+    const isNarrow = (window.innerWidth || 1280) < 760;
+    const camDist = isNarrow ? 3.85 : 3.32;
+    const camHeight = isNarrow ? 1.15 : 1.02;
+    const rightOffset = isNarrow ? 0.0 : 0.62;
+    const lookY = isNarrow ? 0.30 : 0.44;
+
+    const fwdX = Math.sin(baseHeading);
+    const fwdZ = Math.cos(baseHeading);
+    // Right on screen when camera is at +fwd looking toward origin (-fwd): (cos(h), 0, -sin(h))
+    const rightX = Math.cos(baseHeading);
+    const rightZ = -Math.sin(baseHeading);
+
+    const desiredCamX = pState.pos.x + fwdX * camDist + rightX * (rightOffset * 0.55);
+    const desiredCamY = pState.pos.y + GARAGE_PLATFORM_TOP_Y + camHeight;
+    const desiredCamZ = pState.pos.z + fwdZ * camDist + rightZ * (rightOffset * 0.55);
+
+    const desiredTgtX = pState.pos.x + rightX * rightOffset;
+    const desiredTgtY = pState.pos.y + GARAGE_PLATFORM_TOP_Y + lookY;
+    const desiredTgtZ = pState.pos.z + rightZ * rightOffset;
+
+    if (eng.camera) {
+      const targetFov = isNarrow ? 50 : 44;
+      if (Math.abs(eng.camera.fov - targetFov) > 0.1) {
+        eng.camera.fov += (targetFov - eng.camera.fov) * Math.min(1, dt * 8);
+        eng.camera.updateProjectionMatrix();
+      }
+      if (eng.camPos?.set) {
+        eng.camPos.set(desiredCamX, desiredCamY, desiredCamZ);
+      }
+      if (eng.camTarget?.set) {
+        eng.camTarget.set(desiredTgtX, desiredTgtY, desiredTgtZ);
+      }
+      eng.camera.position.set(desiredCamX, desiredCamY, desiredCamZ);
+      eng.camera.lookAt(desiredTgtX, desiredTgtY, desiredTgtZ);
+      if (eng.skyMesh?.position) {
+        eng.skyMesh.position.copy(eng.camera.position);
+      }
+    }
+  }
+
   function setupProGraphics() {
     let tries = 0;
     const attach = () => {
@@ -6504,10 +8676,72 @@
           eng.rebuildWorld = (settings) => {
             const out = origRebuild(settings);
             try {
+              eng.__apexRivalStyles = null;
+              eng.__apexRivalNumbers = null;
               calibrateTexturesAndMaterials(eng);
               applyProLightingGrade(eng);
               upgradeAllKartsVisuals(eng);
             } catch {}
+            return out;
+          };
+        }
+
+        if (typeof eng.setMenuCameraView === 'function' && !eng.__apexMenuCamHooked) {
+          eng.__apexMenuCamHooked = true;
+          const origSetMenuCam = eng.setMenuCameraView.bind(eng);
+          eng.setMenuCameraView = (view) => {
+            const out = origSetMenuCam(view);
+            try {
+              if (view === 'garage') {
+                garageState.dragging = false;
+                garageState.velocity = 0;
+                garageState.lastDragAt = 0;
+              } else {
+                garageState.wasActive = false;
+                garageState.dragging = false;
+                if (cachedGaragePlatform) cachedGaragePlatform.visible = false;
+                restoreRivalKartsVisibility(eng);
+              }
+            } catch {}
+            return out;
+          };
+        }
+
+        if (typeof eng.updateCustomization === 'function' && !eng.__apexCustomHooked) {
+          eng.__apexCustomHooked = true;
+          const origUpdateCustom = eng.updateCustomization.bind(eng);
+          eng.updateCustomization = (customStyle, pilotName, upgrades, completedCircuits) => {
+            const inGarageLive = eng.phase === 'menu' && eng.menuCameraView === 'garage';
+            let out;
+            if (inGarageLive && customStyle && typeof customStyle === 'object') {
+              // Fast zero-flicker live update without tearing down the turntable/world
+              eng.customStyle = { ...customStyle };
+              if (typeof pilotName === 'string') eng.pilotName = pilotName;
+              if (upgrades && typeof upgrades === 'object') eng.upgrades = { ...upgrades };
+              if (Array.isArray(completedCircuits)) eng.completedCircuits = [...completedCircuits];
+            } else {
+              out = origUpdateCustom(customStyle, pilotName, upgrades, completedCircuits);
+            }
+            if (!isSyncingCustomFromEngine && customStyle && typeof customStyle === 'object') {
+              isSyncingCustomFromEngine = true;
+              try {
+                if (customStyle.primary) state.kartColor = normalizeHexColor(customStyle.primary, state.kartColor);
+                if (customStyle.secondary) state.suitColor = normalizeHexColor(customStyle.secondary, state.suitColor);
+                if (customStyle.accent) state.helmetColor = normalizeHexColor(customStyle.accent, state.helmetColor);
+                if (customStyle.number !== undefined && customStyle.number !== '') {
+                  state.kartNumber = normalizeKartNumber(customStyle.number, state.kartNumber);
+                }
+                if (typeof pilotName === 'string' && pilotName.trim()) {
+                  state.pilotName = pilotName.trim().slice(0, 18);
+                  try { localStorage.setItem(STORAGE_PILOT, state.pilotName); } catch {}
+                }
+                persistCustomizationStorage();
+                updateHomeCustomUI();
+                refreshPlayerCustomization();
+              } catch {} finally {
+                isSyncingCustomFromEngine = false;
+              }
+            }
             return out;
           };
         }
@@ -6518,6 +8752,19 @@
             const out = origSync(players);
             try {
               upgradeAllKartsVisuals(eng);
+            } catch {}
+            return out;
+          };
+        }
+
+        if (typeof eng.syncVisualsAndCamera === 'function' && !eng.__apexGlbSyncHooked) {
+          eng.__apexGlbSyncHooked = true;
+          const origSyncVisuals = eng.syncVisualsAndCamera.bind(eng);
+          eng.syncVisualsAndCamera = (dt) => {
+            const out = origSyncVisuals(dt);
+            try {
+              syncAllGlbVisuals(eng);
+              syncGarageTurntable(eng, dt);
             } catch {}
             return out;
           };
