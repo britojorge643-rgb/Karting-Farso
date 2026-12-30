@@ -364,6 +364,23 @@
       muteBtn.classList.toggle('active', !prefs.muted);
       muteBtn.setAttribute('aria-pressed', prefs.muted ? 'true' : 'false');
     }
+    const qApi = window.__APEX_QUALITY__;
+    const qInfo = document.getElementById('apex-quality-info');
+    if (qApi) {
+      const st = qApi.getState();
+      const labels = { low: 'Baja', medium: 'Media', high: 'Alta' };
+      if (qInfo) {
+        qInfo.textContent = st.pref === 'auto'
+          ? `Automático · Activa: ${labels[st.tier] || st.tier}`
+          : `Manual · Activa: ${labels[st.tier] || st.tier}`;
+      }
+      document.querySelectorAll('[data-apex-quality-opt]').forEach((btn) => {
+        const opt = btn.getAttribute('data-apex-quality-opt');
+        const active = opt === st.pref;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+    }
   }
 
   function ensureSettingsModal() {
@@ -403,6 +420,21 @@
               <div style="font-size:11px;color:#94a3b8">Desactiva blips, clicks y avisos de menú</div>
             </div>
             <button type="button" class="apex-sfx-btn active" id="apex-sfx-mute-btn" data-sfx-role="tick">ACTIVADO</button>
+          </div>
+        </div>
+
+        <div class="apex-sfx-card">
+          <div class="apex-sfx-row" style="margin-bottom:8px">
+            <div>
+              <div style="font-size:13px;font-weight:700;color:#fff">Calidad gráfica</div>
+              <div id="apex-quality-info" style="font-size:11px;color:#94a3b8">Automático según tu equipo</div>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">
+            <button type="button" class="apex-sfx-btn active" data-apex-quality-opt="auto" data-sfx-role="tick">Auto</button>
+            <button type="button" class="apex-sfx-btn" data-apex-quality-opt="low" data-sfx-role="tick">Baja</button>
+            <button type="button" class="apex-sfx-btn" data-apex-quality-opt="medium" data-sfx-role="tick">Media</button>
+            <button type="button" class="apex-sfx-btn" data-apex-quality-opt="high" data-sfx-role="tick">Alta</button>
           </div>
         </div>
 
@@ -446,6 +478,19 @@
       const nowMuted = toggleMute();
       if (!nowMuted) playTick();
     });
+
+    bd.querySelectorAll('[data-apex-quality-opt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        unlock();
+        const opt = btn.getAttribute('data-apex-quality-opt');
+        if (window.__APEX_QUALITY__?.setPreference) {
+          window.__APEX_QUALITY__.setPreference(opt);
+          syncSettingsDom();
+          playTick();
+        }
+      });
+    });
+    window.addEventListener('apex:quality-changed', syncSettingsDom);
 
     bd.querySelectorAll('[data-sfx-test]').forEach((btn) => {
       btn.setAttribute('data-sfx-role', 'silent');

@@ -1651,29 +1651,81 @@
         animation: apexNewsFlash 0.36s ease-out forwards;
         z-index: 12001;
       }
+      @keyframes apexTvSheen {
+        0% { transform: translateX(-140%) skewX(-18deg); }
+        100% { transform: translateX(240%) skewX(-18deg); }
+      }
+      @keyframes apexNewsStampIn {
+        0% { opacity: 0; transform: scale(1.7) rotate(-14deg); }
+        100% { opacity: 1; transform: scale(1) rotate(-7deg); }
+      }
       .apex-news-paper {
-        width: min(500px, 94vw);
+        position: relative;
+        width: min(516px, 94vw);
         max-height: 90dvh;
         overflow-y: auto;
-        background: linear-gradient(180deg, #f6f1e3 0%, #ebe2ca 100%);
+        background:
+          radial-gradient(circle at 18% 12%, rgba(255,255,255,0.55), transparent 55%),
+          linear-gradient(180deg, #f7f1e1 0%, #ece1c6 55%, #e5d7b7 100%);
         color: #111827;
-        border: 3px solid #1f2937;
-        box-shadow: 0 26px 70px rgba(0,0,0,0.82), inset 0 0 0 2px rgba(255,255,255,0.5);
-        padding: 14px 16px 12px;
+        border: 3px solid #1c1917;
+        box-shadow: 0 28px 80px rgba(0,0,0,0.85), inset 0 0 0 2px rgba(255,255,255,0.55);
+        padding: 15px 18px 14px;
         animation: apexPaperSpinIn 0.72s cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
         font-family: Georgia, "Times New Roman", serif;
       }
+      .apex-news-paper-stamp {
+        position: absolute;
+        top: 12px;
+        right: 14px;
+        border: 2px solid #b91c1c;
+        color: #b91c1c;
+        font-family: "Chakra Petch", "Plus Jakarta Sans", sans-serif;
+        font-size: 9px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        padding: 2px 6px;
+        text-transform: uppercase;
+        background: rgba(254, 242, 242, 0.72);
+        animation: apexNewsStampIn 0.35s 0.48s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+        pointer-events: none;
+      }
       .apex-news-tv {
-        width: min(560px, 95vw);
+        position: relative;
+        width: min(580px, 95vw);
         max-height: 90dvh;
         overflow: hidden;
-        background: linear-gradient(145deg, #0b1220 0%, #111b2f 55%, #07101f 100%);
-        border: 2px solid #dc2626;
+        background: linear-gradient(145deg, #091121 0%, #101d35 52%, #060d1b 100%);
+        border: 2px solid #ef4444;
         border-radius: 14px;
-        box-shadow: 0 26px 75px rgba(0,0,0,0.85), 0 0 36px rgba(220,38,38,0.28);
-        animation: apexTvSlideIn 0.42s cubic-bezier(0.2, 0.85, 0.25, 1) forwards;
+        box-shadow: 0 28px 82px rgba(0,0,0,0.88), 0 0 42px rgba(239,68,68,0.32);
+        animation: apexTvSlideIn 0.44s cubic-bezier(0.2, 0.85, 0.25, 1) forwards;
         color: #f8fafc;
         font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+      }
+      .apex-news-tv-scanlines {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: repeating-linear-gradient(
+          0deg,
+          rgba(255,255,255,0.025) 0px,
+          rgba(255,255,255,0.025) 1px,
+          transparent 1px,
+          transparent 3px
+        );
+        z-index: 1;
+      }
+      .apex-news-tv-sheen {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: 34%;
+        pointer-events: none;
+        background: linear-gradient(90deg, transparent, rgba(255,255,255,0.09), transparent);
+        animation: apexTvSheen 1.25s 0.2s ease-out forwards;
+        z-index: 1;
       }
       .apex-news-ticker-track {
         display: flex;
@@ -2957,7 +3009,7 @@
     showToast(`¡Contrato firmado con ${target.name}!`);
     openCareerModal();
     showCareerNewsFlash({
-      mode: 'paper',
+      mode: (career.contractHistory.length % 2 === 1) ? 'paper' : 'tv',
       tag: 'FICHAJE BOMBA',
       icon: '✍️',
       accent: target.colors?.primary || '#dc2626',
@@ -2981,6 +3033,7 @@
   function resetCareer() {
     state.career = createFreshCareer();
     state.activeCareerSession = null;
+    window.__APEX_ENH_CAREER_ACTIVE__ = false;
     state.lastCareerReport = null;
     state.careerResetConfirm = false;
     saveCareer();
@@ -3053,6 +3106,7 @@
     eng.customStyle = { ...team.colors };
     eng.upgrades = { ...team.upgrades };
 
+    window.__APEX_ENH_CAREER_ACTIVE__ = true;
     state.activeCareerSession = {
       roundIndex: rIdx,
       round: round.round,
@@ -3106,6 +3160,7 @@
       );
     } catch (err) {
       state.activeCareerSession = null;
+      window.__APEX_ENH_CAREER_ACTIVE__ = false;
       showToast(`No se pudo iniciar la etapa: ${err?.message || 'error'}`);
       openCareerModal();
     }
@@ -3135,6 +3190,7 @@
     const newLevel = getCareerLevel(prevCareer.xp);
     const newOffers = getAvailableContractOffers(prevCareer);
     state.activeCareerSession = null;
+    window.__APEX_ENH_CAREER_ACTIVE__ = false;
 
     try { eng?.returnToMenu?.(); } catch {}
 
@@ -3158,6 +3214,7 @@
     if (!sess || sess.completed || sess.stage !== 'race') return;
     sess.completed = true;
     state.activeCareerSession = null;
+    window.__APEX_ENH_CAREER_ACTIVE__ = false;
 
     const career = ensureCareer();
     const round = WORLD_TOUR_CALENDAR[sess.roundIndex] || WORLD_TOUR_CALENDAR[0];
@@ -3234,7 +3291,7 @@
     const wonRace = position === 1;
     const isChamp = isFinalRound && wonRace;
     const newsPayload = {
-      mode: isChamp || wonRace ? 'paper' : 'tv',
+      mode: isChamp ? 'paper' : wonRace ? ((round.round % 2 === 1) ? 'tv' : 'paper') : 'tv',
       tag: isChamp ? 'CAMPEÓN MUNDIAL' : wonRace ? '¡VICTORIA!' : position <= 3 ? 'PODIO OFICIAL' : 'RESUMEN GP',
       icon: isChamp ? '👑' : wonRace ? '🏆' : position <= 3 ? '🥇' : '🏁',
       accent: isChamp ? '#ca8a04' : wonRace ? '#16a34a' : '#dc2626',
@@ -3584,6 +3641,66 @@
     return null;
   }
 
+  let __apexNewsAudioCtx = null;
+  function playNewsStinger(mode) {
+    try {
+      const prefs = window.__APEX_UI_SFX__?.getPrefs?.() || { volume: 0.45, muted: false };
+      if (prefs.muted || prefs.volume <= 0.001 || window.__APEX_ENGINE__?.audio?.muted) return;
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!__apexNewsAudioCtx) __apexNewsAudioCtx = new Ctx();
+      const ctx = __apexNewsAudioCtx;
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      const now = ctx.currentTime;
+      const vol = Math.max(0.001, Math.min(1, prefs.volume) * 0.14);
+
+      const tone = (freq, start, dur, type = 'triangle', peak = 1) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now + start);
+        gain.gain.setValueAtTime(0.0001, now + start);
+        gain.gain.exponentialRampToValueAtTime(vol * peak, now + start + 0.018);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + start);
+        osc.stop(now + start + dur + 0.02);
+      };
+
+      if (mode === 'paper') {
+        // Camera shutter burst for newspaper flash
+        const len = Math.floor(ctx.sampleRate * 0.075);
+        const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'bandpass';
+        hp.frequency.setValueAtTime(2100, now);
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(vol * 0.7, now);
+        ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.075);
+        src.connect(hp);
+        hp.connect(ng);
+        ng.connect(ctx.destination);
+        src.start(now);
+        // Warm headline press chord
+        tone(392, 0.08, 0.24, 'triangle', 0.7);
+        tone(493.88, 0.16, 0.28, 'triangle', 0.75);
+        tone(587.33, 0.24, 0.45, 'triangle', 0.9);
+      } else {
+        // Apex TV breaking-news broadcast stinger
+        tone(110, 0.0, 0.35, 'sawtooth', 0.42);
+        tone(523.25, 0.04, 0.14, 'triangle', 0.8);
+        tone(659.25, 0.14, 0.14, 'triangle', 0.85);
+        tone(783.99, 0.24, 0.16, 'triangle', 0.9);
+        tone(1046.5, 0.36, 0.46, 'triangle', 0.88);
+      }
+    } catch {}
+  }
+
   function showCareerNewsFlash(item, onDone) {
     if (!item) { if (onDone) onDone(); return; }
     saveLatestNews(item);
@@ -3593,70 +3710,87 @@
       bd.id = 'apex-news-backdrop';
       document.body.appendChild(bd);
     }
+    if (bd.__apexNewsKeyHandler) {
+      window.removeEventListener('keydown', bd.__apexNewsKeyHandler);
+      bd.__apexNewsKeyHandler = null;
+    }
     const mode = item.mode === 'paper' ? 'paper' : 'tv';
     const dateStr = new Date().toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' }).toUpperCase();
     const flag = item.flagCode ? renderFlagSvg(item.flagCode, item.country || '', 24, 16) : '';
     const accent = item.accent || '#dc2626';
     const ticker = escapeHtml(item.ticker || `ÚLTIMA HORA • ${item.headline} • ${item.sub || ''} • `);
 
+    let closed = false;
     const closeNews = () => {
+      if (closed) return;
+      closed = true;
+      if (bd.__apexNewsKeyHandler) {
+        window.removeEventListener('keydown', bd.__apexNewsKeyHandler);
+        bd.__apexNewsKeyHandler = null;
+      }
       bd.classList.remove('open');
       bd.innerHTML = '';
       if (typeof onDone === 'function') onDone();
     };
 
-    try { window.__APEX_UI_SFX__?.playConfirm?.(); } catch {}
+    playNewsStinger(mode);
 
     if (mode === 'paper') {
       bd.innerHTML = `
         <div class="apex-news-flash-screen"></div>
-        <div class="apex-news-paper" role="dialog" aria-label="Noticia del diario">
-          <div style="border-bottom:3px double #1f2937;padding-bottom:6px;margin-bottom:8px;text-align:center">
-            <div style="display:flex;justify-content:space-between;font-size:9px;font-weight:700;letter-spacing:0.08em;color:#374151;font-family:'Plus Jakarta Sans',sans-serif">
-              <span>EDICIÓN ESPECIAL</span>
+        <div class="apex-news-paper" role="dialog" aria-label="Diario Apex informa">
+          <div class="apex-news-paper-stamp">EXTRA</div>
+          <div style="border-bottom:4px double #1c1917;padding-bottom:7px;margin-bottom:9px;text-align:center">
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:9px;font-weight:800;letter-spacing:0.1em;color:#44403c;font-family:'Plus Jakarta Sans',sans-serif">
+              <span>EDICIÓN ESPECIAL · GIRA MUNDIAL</span>
               <span>${escapeHtml(dateStr)}</span>
             </div>
-            <div style="font-size:clamp(22px,4.5vw,30px);font-weight:900;letter-spacing:-0.02em;line-height:1.05;margin-top:2px;color:#0f172a">EL DIARIO DEL MOTOR</div>
+            <div style="font-size:clamp(24px,4.8vw,34px);font-weight:900;letter-spacing:-0.015em;line-height:1.02;margin-top:4px;color:#0f172a;text-transform:uppercase">APEX INFORMA</div>
+            <div style="height:2px;width:64%;margin:4px auto 0;background:linear-gradient(90deg,transparent,#b91c1c,transparent)"></div>
           </div>
-          <div style="display:inline-flex;align-items:center;gap:6px;background:${escapeHtml(accent)};color:#fff;font-family:'Plus Jakarta Sans',sans-serif;font-size:10px;font-weight:800;letter-spacing:0.08em;padding:2px 8px;border-radius:3px;text-transform:uppercase;margin-bottom:6px">${escapeHtml(item.tag || 'PORTADA')}</div>
-          <div style="font-size:clamp(19px,3.8vw,26px);font-weight:900;line-height:1.08;color:#111827;margin-bottom:8px">${escapeHtml(item.headline)}</div>
-          <div style="display:flex;gap:12px;align-items:center;background:#111827;color:#f8fafc;border-radius:6px;padding:10px 12px;margin-bottom:10px;font-family:'Plus Jakarta Sans',sans-serif">
+          <div style="display:inline-flex;align-items:center;gap:6px;background:${escapeHtml(accent)};color:#fff;font-family:'Plus Jakarta Sans',sans-serif;font-size:10px;font-weight:800;letter-spacing:0.09em;padding:2px 9px;border-radius:3px;text-transform:uppercase;margin-bottom:7px">${escapeHtml(item.tag || 'PORTADA')}</div>
+          <div style="font-size:clamp(20px,3.9vw,27px);font-weight:900;line-height:1.08;color:#0f172a;margin-bottom:9px">${escapeHtml(item.headline)}</div>
+          <div style="display:flex;gap:12px;align-items:center;background:#0f172a;color:#f8fafc;border-radius:6px;padding:10px 12px;margin-bottom:10px;font-family:'Plus Jakarta Sans',sans-serif;border-left:4px solid #facc15">
             <div style="font-size:32px;line-height:1">${escapeHtml(item.icon || '🏆')}</div>
             <div style="min-width:0;flex:1">
               <div style="display:flex;align-items:center;gap:6px;font-weight:800;font-size:13px;color:#fde047">${flag}<span>${escapeHtml(item.country || 'Gira Mundial')}</span></div>
               <div style="font-size:12px;color:#e2e8f0;margin-top:2px">${escapeHtml(item.sub || '')}</div>
             </div>
           </div>
-          <div style="font-size:13px;line-height:1.4;color:#1f2937;margin-bottom:12px">${escapeHtml(item.body || '')}</div>
-          <div style="display:flex;justify-content:flex-end;gap:8px;font-family:'Plus Jakarta Sans',sans-serif">
-            <button type="button" id="apex-news-close" style="background:#111827;color:#facc15;border:0;border-radius:7px;padding:8px 18px;font-size:12px;font-weight:800;cursor:pointer;letter-spacing:0.04em">CONTINUAR</button>
+          <div style="font-size:13.5px;line-height:1.45;color:#1f2937;margin-bottom:12px">${escapeHtml(item.body || '')}</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid rgba(28,25,23,0.22);padding-top:9px;font-family:'Plus Jakarta Sans',sans-serif">
+            <span style="font-size:10px;font-weight:700;color:#57534e;letter-spacing:0.05em">ENTER / ESC para continuar</span>
+            <button type="button" id="apex-news-close" style="background:#0f172a;color:#facc15;border:0;border-radius:7px;padding:8px 18px;font-size:12px;font-weight:800;cursor:pointer;letter-spacing:0.05em">CONTINUAR</button>
           </div>
         </div>
       `;
     } else {
       bd.innerHTML = `
         <div class="apex-news-flash-screen"></div>
-        <div class="apex-news-tv" role="dialog" aria-label="Noticia de televisión">
-          <div style="background:linear-gradient(90deg,${escapeHtml(accent)},#991b1b);padding:8px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px">
-            <div style="display:flex;align-items:center;gap:8px">
-              <span style="display:inline-flex;align-items:center;gap:5px;background:rgba(0,0,0,0.32);padding:2px 8px;border-radius:4px;font-size:10px;font-weight:900;letter-spacing:0.08em"><span class="apex-news-live-dot"></span>EN VIVO</span>
-              <span style="font-size:13px;font-weight:900;letter-spacing:0.06em">APEX TV · ÚLTIMA HORA</span>
+        <div class="apex-news-tv" role="dialog" aria-label="Transmisión Apex TV">
+          <div class="apex-news-tv-scanlines"></div>
+          <div class="apex-news-tv-sheen"></div>
+          <div style="position:relative;z-index:2;background:linear-gradient(90deg,${escapeHtml(accent)},#991b1b 65%,#7f1d1d);padding:9px 15px;display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:2px solid #facc15">
+            <div style="display:flex;align-items:center;gap:9px">
+              <span style="display:inline-flex;align-items:center;gap:5px;background:rgba(0,0,0,0.42);padding:3px 8px;border-radius:4px;font-size:10px;font-weight:900;letter-spacing:0.08em"><span class="apex-news-live-dot"></span>EN VIVO</span>
+              <span style="font-family:'Chakra Petch','Plus Jakarta Sans',sans-serif;font-size:15px;font-weight:700;letter-spacing:0.08em">APEX <span style="color:#fde047">TV</span> · ÚLTIMA HORA</span>
             </div>
             <span style="font-size:10px;font-weight:700;opacity:0.9">${escapeHtml(dateStr)}</span>
           </div>
-          <div style="padding:16px 18px 14px">
-            <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+          <div style="position:relative;z-index:2;padding:17px 19px 15px">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:7px">
               ${flag}
-              <span style="font-size:11px;font-weight:800;color:#38bdf8;text-transform:uppercase;letter-spacing:0.07em">${escapeHtml(item.tag || 'FLASH INFORMATIVO')}</span>
+              <span style="font-size:11px;font-weight:800;color:#38bdf8;text-transform:uppercase;letter-spacing:0.08em">${escapeHtml(item.tag || 'FLASH INFORMATIVO')}</span>
             </div>
-            <div style="font-size:clamp(20px,4vw,27px);font-weight:900;line-height:1.1;color:#fff;margin-bottom:8px">${escapeHtml(item.headline)}</div>
+            <div style="font-family:'Chakra Petch','Plus Jakarta Sans',sans-serif;font-size:clamp(21px,4.2vw,29px);font-weight:700;line-height:1.08;color:#fff;margin-bottom:8px">${escapeHtml(item.headline)}</div>
             <div style="font-size:13px;color:#fde047;font-weight:700;margin-bottom:6px">${escapeHtml(item.sub || '')}</div>
             <div style="font-size:12.5px;color:#cbd5e1;line-height:1.45;margin-bottom:14px">${escapeHtml(item.body || '')}</div>
-            <div style="display:flex;justify-content:flex-end">
-              <button type="button" id="apex-news-close" style="background:linear-gradient(180deg,#fde047,#eab308);color:#0f172a;border:0;border-radius:8px;padding:8px 20px;font-size:12.5px;font-weight:900;cursor:pointer">CONTINUAR</button>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+              <span style="font-size:10px;font-weight:600;color:#94a3b8;letter-spacing:0.04em">ENTER / ESC para continuar</span>
+              <button type="button" id="apex-news-close" style="background:linear-gradient(180deg,#fde047,#eab308);color:#0f172a;border:0;border-radius:8px;padding:8px 20px;font-size:12.5px;font-weight:900;cursor:pointer;letter-spacing:0.04em">CONTINUAR</button>
             </div>
           </div>
-          <div style="background:#0f172a;border-top:2px solid #facc15;padding:6px 0;overflow:hidden;white-space:nowrap;font-size:11px;font-weight:700;color:#fde047">
+          <div style="position:relative;z-index:2;background:#0b1120;border-top:2px solid #facc15;padding:6px 0;overflow:hidden;white-space:nowrap;font-size:11px;font-weight:700;color:#fde047">
             <div class="apex-news-ticker-track">
               <span style="padding-right:36px">${ticker}</span>
               <span style="padding-right:36px">${ticker}</span>
@@ -3667,9 +3801,21 @@
     }
 
     bd.classList.add('open');
-    bd.querySelector('#apex-news-close')?.addEventListener('click', closeNews);
+    const closeBtn = bd.querySelector('#apex-news-close');
+    closeBtn?.addEventListener('click', closeNews);
+    try { closeBtn?.focus({ preventScroll: true }); } catch {}
     bd.onclick = (e) => { if (e.target === bd) closeNews(); };
+    const keyHandler = (e) => {
+      if (e.key === 'Escape' || e.key === 'Enter') {
+        e.preventDefault();
+        closeNews();
+      }
+    };
+    bd.__apexNewsKeyHandler = keyHandler;
+    window.addEventListener('keydown', keyHandler);
   }
+  window.__APEX_SHOW_NEWS__ = showCareerNewsFlash;
+  window.__APEX_ENH_CAREER_ACTIVE__ = Boolean(state.activeCareerSession);
 
   function openCareerModal() {
     state.openModal = 'career';

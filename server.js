@@ -574,6 +574,8 @@ const staticFiles = new Map([
   ['/apex-ui-sfx.js', path.join('public', 'apex-ui-sfx.js')],
   ['/apex-gamepad.js', path.join('public', 'apex-gamepad.js')],
   ['/apex-enhancements.js', path.join('public', 'apex-enhancements.js')],
+  ['/apex-story-globe.js', path.join('public', 'apex-story-globe.js')],
+  ['/apex-quality.js', path.join('public', 'apex-quality.js')],
   ['/fondo-menu.jpg', path.join('public', 'fondo-menu.jpg')],
 ]);
 
