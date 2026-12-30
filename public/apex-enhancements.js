@@ -7152,8 +7152,8 @@
   function upgradeAsphaltTextures(eng) {
     const tex = eng?.textures;
     if (!tex || !tex.asphaltMap || tex.__apexAsphaltUpgraded) return;
-    // Preserve high-res 1024px asphalt generated directly by the main engine
-    if ((tex.asphaltMap.image?.width || 0) >= 1024) {
+    // Preserve procedural asphalt generated directly by the main engine (avoid heavy double regeneration!)
+    if (tex.asphaltMap.__apexEngineAsphaltV2 || (tex.asphaltMap.image?.width || 0) >= 512) {
       tex.__apexAsphaltUpgraded = true;
       return;
     }
@@ -8625,18 +8625,34 @@
     return tex;
   }
 
+  let playerGlbAttempts = 0;
+
   function loadPlayerGlbTemplate() {
     if (playerGlbCache) return Promise.resolve(playerGlbCache);
     if (playerGlbFailed) return Promise.resolve(null);
     if (playerGlbPromise) return playerGlbPromise;
 
+    playerGlbAttempts += 1;
     playerGlbPromise = (async () => {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl
+        ? setTimeout(() => {
+            try {
+              ctrl.abort(new Error('Tiempo de espera agotado al descargar karting.glb'));
+            } catch {}
+          }, 30000)
+        : null;
       try {
-        const res = await fetch(PLAYER_GLB_URL, { mode: 'cors', cache: 'default' });
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status} ${res.statusText || ''} al descargar ${PLAYER_GLB_URL}`.trim());
+        let buffer;
+        try {
+          const res = await fetch(PLAYER_GLB_URL, { mode: 'cors', cache: 'default', signal: ctrl?.signal });
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status} ${res.statusText || ''} al descargar ${PLAYER_GLB_URL}`.trim());
+          }
+          buffer = await res.arrayBuffer();
+        } finally {
+          if (timer) clearTimeout(timer);
         }
-        const buffer = await res.arrayBuffer();
         if (!buffer || buffer.byteLength < 12) {
           throw new Error('Archivo GLB vacío o incompleto');
         }
@@ -8689,8 +8705,19 @@
         };
         return playerGlbCache;
       } catch (err) {
-        playerGlbFailed = true;
-        console.error('[Apex GLB Kart] No se pudo cargar el modelo karting.glb:', err);
+        if (timer) clearTimeout(timer);
+        const msg = err instanceof Error ? err.message : String(err || '');
+        const isTransient =
+          err?.name === 'AbortError' ||
+          err?.name === 'TimeoutError' ||
+          /tiempo de espera|aborted|network|failed to fetch/i.test(msg);
+        if (isTransient && playerGlbAttempts < 2) {
+          playerGlbPromise = null;
+          console.warn('[Apex GLB Kart] Descarga lenta de karting.glb, usando kart 3D integrado:', msg);
+        } else {
+          playerGlbFailed = true;
+          console.warn('[Apex GLB Kart] Modelo externo karting.glb no disponible, usando kart 3D integrado:', msg);
+        }
         return null;
       }
     })();
@@ -9922,7 +9949,9 @@
     if (!eng?.scene || !eng?.renderer) return;
     upgradeAsphaltTextures(eng);
 
-    const maxAniso = Math.min(eng.renderer.capabilities?.getMaxAnisotropy?.() || 4, 8);
+    const qTier = window.__APEX_QUALITY__?.getTier?.() || 'medium';
+    const anisoCap = qTier === 'low' ? 2 : (qTier === 'medium' ? 4 : 8);
+    const maxAniso = Math.min(eng.renderer.capabilities?.getMaxAnisotropy?.() || 4, anisoCap);
     const texSlots = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'bumpMap', 'emissiveMap'];
     const visitedMats = new Set();
 
@@ -9932,8 +9961,8 @@
       for (const m of mats) {
         if (!m || visitedMats.has(m)) continue;
         visitedMats.add(m);
+        if (m.userData?.__apexCalibrated) continue;
 
-        // Max anisotropic filtering + smooth trilinear mipmaps on valid loaded textures only
         for (const slot of texSlots) {
           const tex = m[slot];
           if (!tex || !tex.image) continue;
@@ -9943,14 +9972,18 @@
             tex.anisotropy = maxAniso;
             tex.needsUpdate = true;
           }
-          if (tex.minFilter !== 1008 && tex.generateMipmaps !== false) {
+          if (tex.minFilter !== 1008 && tex.generateMipmaps !== false && qTier !== 'low') {
             tex.minFilter = 1008; // LinearMipmapLinearFilter
             tex.magFilter = 1006; // LinearFilter
             tex.needsUpdate = true;
           }
         }
 
-        if (!m.isMeshStandardMaterial && !m.isMeshPhysicalMaterial) continue;
+        if (!m.isMeshStandardMaterial && !m.isMeshPhysicalMaterial) {
+          m.userData = m.userData || {};
+          m.userData.__apexCalibrated = true;
+          continue;
+        }
         const isAsphalt = m.map && eng.textures?.asphaltMap && m.map === eng.textures.asphaltMap;
         const isTerrain = m.map && eng.textures?.grassMap && m.map === eng.textures.grassMap;
         const isConcrete = m.map && eng.textures?.concreteMap && m.map === eng.textures.concreteMap;
@@ -9961,44 +9994,38 @@
         let dirty = false;
 
         if (isAsphalt) {
-          // Real motorsport tarmac: soft subtle normal relief, glare-free satin groove
-          m.roughness = 0.88;
-          m.metalness = 0.04;
-          m.envMapIntensity = 0.78;
-          if (m.normalScale && typeof m.normalScale.set === 'function') {
-            m.normalScale.set(0.58, 0.58);
-          }
-          dirty = true;
+          // Preserve engine's upgraded asphalt material balance
+          m.userData = m.userData || {};
+          m.userData.__apexCalibrated = true;
+          continue;
         } else if (isTerrain || isConcrete) {
-          // Prevent sunlit grass/concrete bridges from blowing out to white
-          m.envMapIntensity = Math.min(m.envMapIntensity || 1, 0.42);
+          m.envMapIntensity = Math.min(m.envMapIntensity || 1, 0.45);
           dirty = true;
         } else if (isFabric || isWater) {
-          // Preserve fabric matte look & natural water reflections (never overwrite with car clearcoat!)
+          m.userData = m.userData || {};
+          m.userData.__apexCalibrated = true;
           continue;
         } else if (metal >= 0.65) {
-          // Polished metals: exhausts, rims, chassis tubing, axles
-          m.envMapIntensity = Math.min(Math.max(m.envMapIntensity || 1, 1.45), 1.75);
+          m.envMapIntensity = Math.min(Math.max(m.envMapIntensity || 1, 1.4), 1.7);
           if (rough > 0.32) { m.roughness = 0.26; dirty = true; }
         } else if (m.isMeshPhysicalMaterial && rough <= 0.38) {
-          // Glossy painted fiberglass bodywork & racing helmets only
           m.envMapIntensity = Math.min(Math.max(m.envMapIntensity || 1, 1.25), 1.45);
           m.clearcoat = Math.min(m.clearcoat ?? 0.88, 0.92);
           m.clearcoatRoughness = Math.min(m.clearcoatRoughness ?? 0.08, 0.08);
           dirty = true;
         } else if (rough >= 0.80) {
-          // Matte rubber tires, gravel, grass — kill plastic shine so glossy kart pops
           m.envMapIntensity = Math.min(m.envMapIntensity || 1, 0.32);
         } else if (m.normalMap || m.bumpMap) {
-          // Kerbs & barriers: clean moderate relief
           m.envMapIntensity = Math.min(Math.max(m.envMapIntensity || 1, 0.82), 1.05);
           if (m.normalScale && typeof m.normalScale.set === 'function' && !m.userData?.__apexNormBoosted) {
-            m.normalScale.set(Math.min(m.normalScale.x * 0.85, 1.05), Math.min(m.normalScale.y * 0.85, 1.05));
+            m.normalScale.set(Math.min(m.normalScale.x * 0.92, 1.1), Math.min(m.normalScale.y * 0.92, 1.1));
             m.userData = m.userData || {};
             m.userData.__apexNormBoosted = true;
           }
         }
 
+        m.userData = m.userData || {};
+        m.userData.__apexCalibrated = true;
         if (dirty) m.needsUpdate = true;
       }
     });
@@ -10009,70 +10036,63 @@
     const preset = eng.settings?.lighting || 'day';
     const r = eng.renderer;
 
-    if (!eng.isSoftwareGl) {
-      const targetPr = Math.min(window.devicePixelRatio || 1, window.innerWidth < 900 ? 1.75 : 2);
-      if (Math.abs((r.getPixelRatio?.() || 1) - targetPr) > 0.05) {
-        r.setPixelRatio(targetPr);
-      }
+    // Respect adaptive hardware quality manager (NEVER force high pixelRatio or shadows on low-end GPUs!)
+    if (window.__APEX_QUALITY__) {
+      const sc = window.__APEX_QUALITY__.getShadowConfig(eng.isSoftwareGl);
+      if (r.shadowMap.enabled !== sc.enabled) r.shadowMap.enabled = sc.enabled;
+      if (r.shadowMap.type !== sc.type) r.shadowMap.type = sc.type;
+    } else if (!eng.isSoftwareGl) {
       r.shadowMap.enabled = true;
-      r.shadowMap.type = 1; // THREE.PCFShadowMap (PCFSoftShadowMap was removed in Three.js r182+)
+      r.shadowMap.type = 1;
     }
 
     if (eng.sunLight?.shadow) {
-      const cam = eng.sunLight.shadow.camera;
-      if (cam) {
-        cam.left = -24;
-        cam.right = 24;
-        cam.top = 24;
-        cam.bottom = -24;
-        cam.near = 6;
-        cam.far = 160;
-        cam.updateProjectionMatrix?.();
-      }
       eng.sunLight.shadow.bias = -0.0002;
       eng.sunLight.shadow.normalBias = 0.015;
-      eng.sunLight.shadow.radius = 1.7;
+      eng.sunLight.shadow.radius = 1.5;
+    }
+
+    // Remove CSS filter from WebGL canvas (avoids costly extra GPU composite pass / black frames on mobile!)
+    if (r.domElement && r.domElement.style.filter) {
+      r.domElement.style.filter = '';
     }
 
     // Crisp balanced motorsport lighting (zero white-out glare on concrete/bridges/asphalt!)
     if (preset === 'day') {
       eng.sunLight?.color?.set?.('#fff2d8');
-      if (eng.sunLight) eng.sunLight.intensity = 2.65;
-      eng.hemiLight?.color?.set?.('#88c5ff');
-      eng.hemiLight?.groundColor?.set?.('#3b4832');
-      if (eng.hemiLight) eng.hemiLight.intensity = 0.72;
-      eng.rimLight?.color?.set?.('#93c5fd');
-      if (eng.rimLight) eng.rimLight.intensity = 0.62;
+      if (eng.sunLight) eng.sunLight.intensity = 2.85;
+      eng.hemiLight?.color?.set?.('#92cbff');
+      eng.hemiLight?.groundColor?.set?.('#425038');
+      if (eng.hemiLight) eng.hemiLight.intensity = 0.74;
+      eng.rimLight?.color?.set?.('#9bcaff');
+      if (eng.rimLight) eng.rimLight.intensity = 0.6;
       if (eng.scene.fog && typeof eng.scene.fog.density === 'number') {
-        eng.scene.fog.density = 0.00105;
-        eng.scene.fog.color?.set?.('#aacae8');
-      }
-      r.toneMappingExposure = 1.03;
-      if (r.domElement) r.domElement.style.filter = 'contrast(1.04) saturate(1.08) brightness(1.0)';
-    } else if (preset === 'sunset') {
-      eng.sunLight?.color?.set?.('#ffaf61');
-      if (eng.sunLight) eng.sunLight.intensity = 2.75;
-      eng.hemiLight?.color?.set?.('#7887c4');
-      eng.hemiLight?.groundColor?.set?.('#32241f');
-      if (eng.hemiLight) eng.hemiLight.intensity = 0.62;
-      eng.rimLight?.color?.set?.('#fda4af');
-      if (eng.rimLight) eng.rimLight.intensity = 0.7;
-      if (eng.scene.fog && typeof eng.scene.fog.density === 'number') {
-        eng.scene.fog.density = 0.00125;
+        eng.scene.fog.density = 0.00118;
+        eng.scene.fog.color?.set?.('#b4cfe6');
       }
       r.toneMappingExposure = 1.05;
-      if (r.domElement) r.domElement.style.filter = 'contrast(1.05) saturate(1.10) brightness(1.01)';
+    } else if (preset === 'sunset') {
+      eng.sunLight?.color?.set?.('#ffa658');
+      if (eng.sunLight) eng.sunLight.intensity = 2.95;
+      eng.hemiLight?.color?.set?.('#8892c9');
+      eng.hemiLight?.groundColor?.set?.('#342521');
+      if (eng.hemiLight) eng.hemiLight.intensity = 0.64;
+      eng.rimLight?.color?.set?.('#fda4af');
+      if (eng.rimLight) eng.rimLight.intensity = 0.68;
+      if (eng.scene.fog && typeof eng.scene.fog.density === 'number') {
+        eng.scene.fog.density = 0.00142;
+      }
+      r.toneMappingExposure = 1.06;
     } else {
       eng.sunLight?.color?.set?.('#dbeafe');
-      if (eng.sunLight) eng.sunLight.intensity = 2.05;
-      if (eng.hemiLight) eng.hemiLight.intensity = 0.5;
+      if (eng.sunLight) eng.sunLight.intensity = 1.95;
+      if (eng.hemiLight) eng.hemiLight.intensity = 0.52;
       eng.rimLight?.color?.set?.('#60a5fa');
-      if (eng.rimLight) eng.rimLight.intensity = 0.82;
+      if (eng.rimLight) eng.rimLight.intensity = 0.76;
       if (eng.scene.fog && typeof eng.scene.fog.density === 'number') {
-        eng.scene.fog.density = 0.00155;
+        eng.scene.fog.density = 0.00165;
       }
-      r.toneMappingExposure = 1.15;
-      if (r.domElement) r.domElement.style.filter = 'contrast(1.06) saturate(1.07) brightness(1.03)';
+      r.toneMappingExposure = 1.18;
     }
   }
 
@@ -10513,8 +10533,6 @@
             const out = origApply(preset);
             try {
               applyProLightingGrade(eng);
-              calibrateTexturesAndMaterials(eng);
-              upgradeAllKartsVisuals(eng);
             } catch {}
             return out;
           };

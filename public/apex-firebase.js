@@ -12,6 +12,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
 import {
   getFirestore,
+  initializeFirestore,
   doc,
   getDoc,
   getDocFromServer,
@@ -146,6 +147,15 @@ async function testConnection() {
   }
 }
 
+function isTransientOfflineError(error) {
+  const code = error && typeof error === 'object' ? String(error.code || '') : '';
+  const msg = error instanceof Error ? error.message : String(error || '');
+  return (
+    code === 'unavailable' ||
+    /the client is offline|could not reach cloud firestore|network error/i.test(msg)
+  );
+}
+
 async function ensureUserProfile(user, localSeed) {
   if (!db || !user || !user.emailVerified) return null;
   const userPath = `users/${user.uid}`;
@@ -154,6 +164,7 @@ async function ensureUserProfile(user, localSeed) {
   try {
     snap = await getDoc(ref);
   } catch (error) {
+    if (isTransientOfflineError(error)) return null;
     handleFirestoreError(error, OperationType.GET, userPath);
   }
 
@@ -592,7 +603,20 @@ async function boot() {
 
     app = initializeApp(cfg);
     auth = getAuth(app);
-    db = getFirestore(app, cfg.firestoreDatabaseId);
+    try {
+      db = initializeFirestore(
+        app,
+        {
+          experimentalForceLongPolling: true,
+          experimentalAutoDetectLongPolling: false,
+          experimentalLongPollingOptions: { timeoutSeconds: 15 },
+          ignoreUndefinedProperties: true,
+        },
+        cfg.firestoreDatabaseId
+      );
+    } catch (_initErr) {
+      db = getFirestore(app, cfg.firestoreDatabaseId);
+    }
     googleProvider = new GoogleAuthProvider();
     googleProvider.setCustomParameters({ prompt: 'select_account' });
 

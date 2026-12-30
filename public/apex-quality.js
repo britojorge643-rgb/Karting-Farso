@@ -100,6 +100,7 @@
   let frameCount = 0;
   let highFpsStreak = 0;
   let lowFpsStreak = 0;
+  let lastAutoAdjustMs = 0;
 
   function buildProfile(tier) {
     const isTouch = hw.isTouch;
@@ -244,29 +245,38 @@
     };
   }
 
-  function applyToEngine(eng) {
+  function applyToEngine(eng, opts) {
     const target = eng || window.__APEX_ENGINE__;
     if (!target || target.disposed || !target.renderer) return;
+    const allowShadowResize = Boolean(opts && opts.allowShadowResize);
     const prof = buildProfile(activeTier);
     try {
       const w = target.container?.clientWidth || window.innerWidth || 1280;
       const h = Math.max(1, target.container?.clientHeight || window.innerHeight || 720);
       const pr = getPixelRatio(w, target.isSoftwareGl);
-      target.renderer.setPixelRatio(pr);
-      target.renderer.setSize(w, h);
+      const curPr = typeof target.renderer.getPixelRatio === 'function' ? target.renderer.getPixelRatio() : pr;
+      if (Math.abs(curPr - pr) > 0.04) {
+        target.renderer.setPixelRatio(pr);
+        target.renderer.setSize(w, h);
+      }
 
       const sc = getShadowConfig(target.isSoftwareGl);
-      target.renderer.shadowMap.enabled = sc.enabled;
+      if (target.renderer.shadowMap.enabled !== sc.enabled) {
+        target.renderer.shadowMap.enabled = sc.enabled;
+        target.renderer.shadowMap.needsUpdate = true;
+      }
       if (target.renderer.shadowMap.type !== sc.type) {
         target.renderer.shadowMap.type = sc.type;
+        target.renderer.shadowMap.needsUpdate = true;
       }
       if (target.sunLight) {
         target.sunLight.castShadow = sc.enabled;
-        if (sc.enabled && target.sunLight.shadow) {
+        if (allowShadowResize && sc.enabled && target.sunLight.shadow) {
           if (target.sunLight.shadow.mapSize.width !== sc.mapSize) {
             target.sunLight.shadow.map?.dispose?.();
             target.sunLight.shadow.map = null;
             target.sunLight.shadow.mapSize.set(sc.mapSize, sc.mapSize);
+            target.renderer.shadowMap.needsUpdate = true;
           }
         }
       }
@@ -277,13 +287,12 @@
       if (typeof target.renderer.toneMappingExposure === 'number') {
         target.renderer.toneMappingExposure = prof.exposure;
       }
-      target.renderer.shadowMap.needsUpdate = true;
     } catch {}
   }
 
-  function emitChange() {
+  function emitChange(opts) {
     applyDomAttribute();
-    applyToEngine();
+    applyToEngine(null, opts);
     try {
       window.dispatchEvent(new CustomEvent('apex:quality-changed', {
         detail: {
@@ -307,7 +316,8 @@
     highFpsStreak = 0;
     lowFpsStreak = 0;
     activeTier = clean === 'auto' ? hw.tier : clean;
-    emitChange();
+    lastAutoAdjustMs = Date.now();
+    emitChange({ allowShadowResize: true });
     return getState();
   }
 
@@ -318,33 +328,39 @@
     frameAccumSec += dt;
     frameCount += 1;
 
-    if (frameAccumSec < 2.2 || frameCount < 25) return;
+    if (frameAccumSec < 4.0 || frameCount < 45) return;
     const avgFps = frameCount / frameAccumSec;
     frameAccumSec = 0;
     frameCount = 0;
 
-    if (avgFps < 30) {
+    const now = Date.now();
+    if (now - lastAutoAdjustMs < 10000) return;
+
+    if (avgFps < 22) {
       lowFpsStreak += 1;
       highFpsStreak = 0;
       const prof = buildProfile(activeTier);
-      const nextScale = Math.max(0.7, dynScale - 0.14);
+      const nextScale = Math.max(0.75, Number((dynScale - 0.12).toFixed(2)));
       const currentPr = Math.min(hw.dpr, prof.pixelRatioCap) * dynScale;
-      if (currentPr > prof.minDynamicPr + 0.04 && nextScale < dynScale) {
+      if (currentPr > prof.minDynamicPr + 0.05 && nextScale < dynScale) {
         dynScale = nextScale;
-        applyToEngine();
+        lastAutoAdjustMs = now;
+        applyToEngine(null, { allowShadowResize: false });
       } else if (lowFpsStreak >= 2 && activeTier !== 'low') {
         activeTier = activeTier === 'high' ? 'medium' : 'low';
         dynScale = 1.0;
         lowFpsStreak = 0;
-        emitChange();
+        lastAutoAdjustMs = now;
+        emitChange({ allowShadowResize: false });
       }
-    } else if (avgFps >= 55) {
+    } else if (avgFps >= 56) {
       highFpsStreak += 1;
       lowFpsStreak = 0;
       if (highFpsStreak >= 3 && dynScale < 1.0) {
-        dynScale = Math.min(1.0, dynScale + 0.1);
+        dynScale = Math.min(1.0, Number((dynScale + 0.1).toFixed(2)));
         highFpsStreak = 0;
-        applyToEngine();
+        lastAutoAdjustMs = now;
+        applyToEngine(null, { allowShadowResize: false });
       }
     } else {
       lowFpsStreak = 0;
