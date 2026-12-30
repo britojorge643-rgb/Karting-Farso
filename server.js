@@ -73,7 +73,11 @@ function parseCookies(header) {
     if (idx === -1) continue;
     const k = part.slice(0, idx).trim();
     const v = part.slice(idx + 1).trim();
-    out[k] = decodeURIComponent(v);
+    try {
+      out[k] = decodeURIComponent(v);
+    } catch {
+      out[k] = v;
+    }
   }
   return out;
 }
@@ -185,6 +189,16 @@ function normalizeCustomTrack(body, idOverride) {
   const tunnelIndices = cleanIdxList(body.tunnelIndices);
   const tireIndices = cleanIdxList(body.tireIndices);
 
+  const rawLevels = Array.isArray(body.pointLevels) ? body.pointLevels : [];
+  const pointLevels = points.map((_pt, i) => {
+    const lv = rawLevels.length === points.length ? Math.round(Number(rawLevels[i])) : 0;
+    return Number.isFinite(lv) ? Math.max(-1, Math.min(2, lv)) : 0;
+  });
+  const minLevel = Math.min(0, ...pointLevels);
+  const maxLevel = Math.max(0, ...pointLevels);
+  const hasMultiFloor = pointLevels.some((lv) => lv !== 0);
+  const hasTunnel = tunnelIndices.length > 0 || pointLevels.some((lv) => lv < 0);
+
   const rawProps = Array.isArray(body.props) ? body.props.slice(0, 160) : [];
   const allowedPropTypes = new Set(['tree', 'grandstand', 'light', 'tireStack']);
   const props = rawProps
@@ -232,14 +246,18 @@ function normalizeCustomTrack(body, idOverride) {
       isCustom: true,
       shortName: name.slice(0, 14),
       name,
-      location: 'Pista Oficial del Creador',
+      location: hasMultiFloor
+        ? `Pista Oficial del Creador · ${1 + maxLevel - minLevel} Niveles`
+        : 'Pista Oficial del Creador',
       lengthMeters: Math.round(len),
       corners: Math.max(4, Math.min(28, Math.round(points.length * 0.6))),
       defaultLaps: clampNum(body.defaultLaps, 1, 12, 3),
       description:
         typeof body.description === 'string' && body.description.trim()
           ? body.description.trim().slice(0, 140)
-          : 'Pista personalizada creada en el editor oficial de Apex Karting 3D.',
+          : hasMultiFloor
+            ? 'Pista multinivel con subidas, rampas y túnel subterráneo creada en el editor.'
+            : 'Pista personalizada creada en el editor oficial de Apex Karting 3D.',
       storyGoal: 'Domina el trazado creado por el diseñador y supera tu récord.',
       targetLapMs: Math.round(len * 42),
       rewardCredits: 350,
@@ -249,8 +267,12 @@ function normalizeCustomTrack(body, idOverride) {
       kerbColorA: safeColor(body.kerbColorA, '#e11d48'),
       kerbColorB: safeColor(body.kerbColorB, '#f8fafc'),
       terrainTint: safeColor(body.terrainTint, '#cbe0bc'),
-      hasBridge: bridgeIndices.length > 0 || tunnelIndices.length > 0,
+      hasBridge: bridgeIndices.length > 0 || tunnelIndices.length > 0 || hasMultiFloor,
+      hasTunnel,
+      minLevel,
+      maxLevel,
       points,
+      pointLevels,
       bridgeIndices,
       tunnelIndices,
       tireIndices,
@@ -367,17 +389,58 @@ app.get('/api/download-game', requireCreatorDownload, (_req, res) => {
   }
 });
 
+const ALLOWED_LEADERBOARD_LIVERIES = new Set(['scuderia', 'birel', 'tony', 'papaya', 'custom']);
+const ALLOWED_LEADERBOARD_MODES = new Set(['race', 'timeTrial', 'story', 'online']);
+const UNSAFE_RECORD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isSafeRecordKey(k) {
+  return typeof k === 'string' && k.length > 0 && !UNSAFE_RECORD_KEYS.has(k);
+}
+
+function sanitizeRecordCircuitId(raw) {
+  const cleaned = String(raw ?? 'valencia').trim().replace(/[^a-zA-Z0-9_\-]/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
+  return cleaned && isSafeRecordKey(cleaned) ? cleaned : 'valencia';
+}
+
+function buildGlobalLeaderboard() {
+  return Object.entries(recordsStore.pilots)
+    .filter(([k, p]) => isSafeRecordKey(k) && p && typeof p === 'object' && (p.races > 0 || Number.isFinite(p.bestLapMs)))
+    .map(([, p]) => ({
+      name: String(p.name || 'Piloto'),
+      races: clampNum(p.races, 0, 100000, 0),
+      wins: clampNum(p.wins, 0, 100000, 0),
+      bestLapMs: Number.isFinite(p.bestLapMs) && p.bestLapMs >= 5000 ? Math.round(p.bestLapMs) : null,
+    }))
+    .sort((a, b) => {
+      if (b.wins !== a.wins) return b.wins - a.wins;
+      const aLap = a.bestLapMs ?? Number.POSITIVE_INFINITY;
+      const bLap = b.bestLapMs ?? Number.POSITIVE_INFINITY;
+      if (aLap !== bLap) return aLap - bLap;
+      return b.races - a.races;
+    })
+    .slice(0, 30);
+}
+
 app.get('/api/records', (req, res) => {
   const pilotName = sanitizePilotName(String(req.query.pilotName || ''));
   const pilotKey = pilotName.toLowerCase();
-  const pilot = recordsStore.pilots[pilotKey] || {
+  const pilot = (isSafeRecordKey(pilotKey) && Object.prototype.hasOwnProperty.call(recordsStore.pilots, pilotKey) ? recordsStore.pilots[pilotKey] : null) || {
     name: pilotName,
     races: 0,
     wins: 0,
     bestLapMs: null,
     bestByCircuit: {},
   };
-  return res.json({ pilot, circuits: recordsStore.circuits });
+  const requestedCircuit = req.query.circuitId ? sanitizeRecordCircuitId(req.query.circuitId) : '';
+  const leaderboard = requestedCircuit && Object.prototype.hasOwnProperty.call(recordsStore.circuits, requestedCircuit)
+    ? (Array.isArray(recordsStore.circuits[requestedCircuit]) ? recordsStore.circuits[requestedCircuit] : []).slice(0, 25)
+    : [];
+  return res.json({
+    pilot,
+    circuits: recordsStore.circuits,
+    leaderboard,
+    global: buildGlobalLeaderboard(),
+  });
 });
 
 // Pit crew Spanish TTS proxy with in-memory LRU cache (reliable across WebViews/iframes/APKs)
@@ -436,12 +499,21 @@ app.get('/api/tts', async (req, res) => {
 app.post('/api/records', (req, res) => {
   const pilotName = sanitizePilotName(req.body?.pilotName);
   const pilotKey = pilotName.toLowerCase();
-  const circuitId = typeof req.body?.circuitId === 'string' ? req.body.circuitId.trim().slice(0, 48) : 'valencia';
+  if (!isSafeRecordKey(pilotKey)) {
+    return res.status(400).json({ error: 'Nombre de piloto inválido.' });
+  }
+  const circuitId = sanitizeRecordCircuitId(req.body?.circuitId);
   const lapMs = Number(req.body?.lapMs);
   const isRace = Boolean(req.body?.isRace);
   const position = clampNum(req.body?.position, 1, 30, 0);
+  const rawLivery = typeof req.body?.liveryId === 'string' ? req.body.liveryId.trim() : 'custom';
+  const liveryId = ALLOWED_LEADERBOARD_LIVERIES.has(rawLivery) ? rawLivery : 'custom';
+  const rawMode = typeof req.body?.mode === 'string' ? req.body.mode.trim() : 'race';
+  const mode = ALLOWED_LEADERBOARD_MODES.has(rawMode) ? rawMode : 'race';
+  const rawNum = String(req.body?.kartNumber ?? '07').replace(/\D/g, '').slice(0, 2);
+  const kartNumber = rawNum.length >= 1 ? rawNum : '07';
 
-  if (!recordsStore.pilots[pilotKey]) {
+  if (!Object.prototype.hasOwnProperty.call(recordsStore.pilots, pilotKey)) {
     recordsStore.pilots[pilotKey] = {
       name: pilotName,
       races: 0,
@@ -451,12 +523,15 @@ app.post('/api/records', (req, res) => {
     };
   }
   const pilot = recordsStore.pilots[pilotKey];
+  if (!pilot.bestByCircuit || typeof pilot.bestByCircuit !== 'object') {
+    pilot.bestByCircuit = {};
+  }
   pilot.name = pilotName;
   if (isRace) {
-    pilot.races += 1;
-    if (position === 1) pilot.wins += 1;
+    pilot.races = clampNum((pilot.races || 0) + 1, 0, 100000, 1);
+    if (position === 1) pilot.wins = clampNum((pilot.wins || 0) + 1, 0, pilot.races, 1);
   }
-  if (Number.isFinite(lapMs) && lapMs > 5000 && lapMs < 600000) {
+  if (Number.isFinite(lapMs) && lapMs >= 5000 && lapMs <= 600000) {
     const rounded = Math.round(lapMs);
     if (pilot.bestLapMs === null || rounded < pilot.bestLapMs) {
       pilot.bestLapMs = rounded;
@@ -465,24 +540,28 @@ app.post('/api/records', (req, res) => {
     if (prevCircuit === undefined || rounded < prevCircuit) {
       pilot.bestByCircuit[circuitId] = rounded;
     }
-    if (!recordsStore.circuits[circuitId]) recordsStore.circuits[circuitId] = [];
+    if (!Object.prototype.hasOwnProperty.call(recordsStore.circuits, circuitId) || !Array.isArray(recordsStore.circuits[circuitId])) {
+      recordsStore.circuits[circuitId] = [];
+    }
     const board = recordsStore.circuits[circuitId];
-    const existing = board.find((e) => e.pilotName.toLowerCase() === pilotKey);
+    const existing = board.find((e) => String(e.pilotName || '').toLowerCase() === pilotKey);
     if (existing) {
       if (rounded < existing.lapMs) {
         existing.lapMs = rounded;
         existing.pilotName = pilotName;
+        existing.liveryId = liveryId;
+        existing.kartNumber = kartNumber;
+        existing.mode = mode;
         existing.updatedAt = Date.now();
       }
     } else {
-      board.push({ pilotName, lapMs: rounded, updatedAt: Date.now() });
+      board.push({ pilotName, lapMs: rounded, liveryId, kartNumber, mode, updatedAt: Date.now() });
     }
     board.sort((a, b) => a.lapMs - b.lapMs);
-    if (board.length > 20) board.length = 20;
+    if (board.length > 25) board.length = 25;
   }
-
   writeJson(RECORDS_FILE, recordsStore);
-  return res.json({ pilot, circuits: recordsStore.circuits });
+  return res.json({ pilot, circuits: recordsStore.circuits, global: buildGlobalLeaderboard() });
 });
 
 // Static assets
@@ -492,6 +571,8 @@ const staticFiles = new Map([
   ['/favicon.ico', 'favicon.ico'],
   ['/firebase-applet-config.json', 'firebase-applet-config.json'],
   ['/apex-firebase.js', path.join('public', 'apex-firebase.js')],
+  ['/apex-ui-sfx.js', path.join('public', 'apex-ui-sfx.js')],
+  ['/apex-gamepad.js', path.join('public', 'apex-gamepad.js')],
   ['/apex-enhancements.js', path.join('public', 'apex-enhancements.js')],
   ['/fondo-menu.jpg', path.join('public', 'fondo-menu.jpg')],
 ]);
@@ -534,8 +615,10 @@ const rooms = new Map();
 
 function getPublicRoomSummary() {
   const list = [];
+  const seen = new Set();
   for (const [code, room] of legacyRooms.entries()) {
     if (room.clients.size === 0) continue;
+    seen.add(code);
     list.push({
       code,
       circuitId: room.circuitId,
@@ -544,6 +627,27 @@ function getPublicRoomSummary() {
       mode: room.worldMode,
       laps: room.laps,
       lighting: room.lighting,
+      status: room.status,
+      playerCount: room.clients.size,
+      players: [...room.clients.values()].map((c) => ({
+        id: c.id,
+        name: c.name,
+        livery: c.livery,
+        isHost: c.id === room.hostId,
+        voiceEnabled: !!c.voiceEnabled,
+      })),
+    });
+  }
+  for (const [code, room] of rooms.entries()) {
+    if (room.clients.size === 0 || seen.has(code)) continue;
+    list.push({
+      code,
+      circuitId: room.circuitId,
+      cityId: 'san_felipe',
+      worldMode: room.mode,
+      mode: room.mode,
+      laps: room.laps,
+      lighting: 'day',
       status: room.status,
       playerCount: room.clients.size,
       players: [...room.clients.values()].map((c) => ({
@@ -1082,6 +1186,15 @@ wssLegacy.on('connection', (ws) => {
 
   ws.on('close', () => leaveLegacyRoom(client));
   ws.on('error', () => leaveLegacyRoom(client));
+});
+
+app.use((err, _req, res, next) => {
+  if (!err) return next();
+  if (err.type === 'entity.parse.failed' || err instanceof SyntaxError) {
+    return res.status(400).json({ error: 'JSON inválido en la solicitud.' });
+  }
+  console.error('Error en servidor Express:', err);
+  return res.status(500).json({ error: 'Error interno del servidor.' });
 });
 
 app.use((req, res) => {

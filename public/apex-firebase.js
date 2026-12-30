@@ -72,10 +72,18 @@ function sanitizePhotoUrl(raw) {
   return s.slice(0, 500);
 }
 
+const ALLOWED_LIVERIES = new Set(['scuderia', 'birel', 'tony', 'papaya', 'custom']);
+const ALLOWED_LEADERBOARD_MODES = new Set(['race', 'timeTrial', 'story', 'online']);
+
 function clampInt(val, min, max, fallback = 0) {
   const n = Math.round(Number(val));
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, n));
+}
+
+function sanitizeKartNumber(raw) {
+  const clean = String(raw ?? '07').replace(/\D/g, '').slice(0, 2);
+  return clean.length >= 1 ? clean : '07';
 }
 
 function handleFirestoreError(error, operationType, path) {
@@ -220,7 +228,7 @@ async function fetchCircuitRecords(uid) {
 }
 
 async function fetchRaceHistory(uid) {
-  if (!db || !uid) return [];
+  if (!db || !uid || !currentUser?.emailVerified) return [];
   const path = `users/${uid}/races`;
   try {
     const q = query(
@@ -246,6 +254,94 @@ async function fetchRaceHistory(uid) {
     return list.slice(0, 20);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+async function fetchLeaderboard(circuitId, maxResults = 25) {
+  if (!db || !currentUser || !currentUser.emailVerified) return [];
+  const safeCircuit = sanitizeCircuitId(circuitId);
+  const safeLimit = clampInt(maxResults, 1, 50, 25);
+  const path = 'leaderboard';
+  try {
+    const q = query(
+      collection(db, path),
+      where('circuitId', '==', safeCircuit),
+      where('bestLapMs', '>=', 10000),
+      orderBy('bestLapMs', 'asc'),
+      limit(safeLimit)
+    );
+    const snap = await getDocs(q);
+    const rows = [];
+    snap.forEach((d) => {
+      const data = d.data() || {};
+      const ms = clampInt(data.bestLapMs, 0, 600000, 0);
+      if (ms < 10000) return;
+      rows.push({
+        id: d.id,
+        uid: String(data.uid || ''),
+        displayName: sanitizeDisplayName(data.displayName, 'Piloto').slice(0, 28),
+        circuitId: sanitizeCircuitId(data.circuitId || safeCircuit),
+        liveryId: ALLOWED_LIVERIES.has(String(data.liveryId || '')) ? String(data.liveryId) : 'custom',
+        kartNumber: sanitizeKartNumber(data.kartNumber),
+        bestLapMs: ms,
+        mode: ALLOWED_LEADERBOARD_MODES.has(String(data.mode || '')) ? String(data.mode) : 'race',
+      });
+    });
+    return rows;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+async function upsertLeaderboardEntry({ circuitId, bestLapMs, displayName, liveryId, kartNumber, mode }) {
+  if (!db || !currentUser || !currentUser.emailVerified) return false;
+  const safeCircuit = sanitizeCircuitId(circuitId);
+  const safeLap = clampInt(bestLapMs, 0, 600000, 0);
+  if (safeLap < 10000 || safeLap > 600000) return false;
+  const uid = currentUser.uid;
+  const entryId = `${safeCircuit}_${uid}`;
+  const path = `leaderboard/${entryId}`;
+  const ref = doc(db, 'leaderboard', entryId);
+  const emailStr = typeof currentUser.email === 'string' ? currentUser.email.trim() : '';
+  const emailPrefix = emailStr ? emailStr.split('@')[0] : '';
+  const safeName = sanitizeDisplayName(
+    displayName || profileData?.displayName || currentUser.displayName || emailPrefix,
+    'Piloto'
+  ).slice(0, 28);
+  const safeLivery = ALLOWED_LIVERIES.has(String(liveryId || '')) ? String(liveryId) : 'custom';
+  const safeNum = sanitizeKartNumber(kartNumber);
+  const safeMode = ALLOWED_LEADERBOARD_MODES.has(String(mode || '')) ? String(mode) : 'race';
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const prevMs = Number(snap.data()?.bestLapMs ?? Infinity);
+      if (safeLap < prevMs) {
+        await updateDoc(ref, {
+          displayName: safeName,
+          liveryId: safeLivery,
+          kartNumber: safeNum,
+          bestLapMs: safeLap,
+          mode: safeMode,
+          updatedAt: serverTimestamp(),
+        });
+        return true;
+      }
+      return false;
+    }
+    await setDoc(ref, {
+      uid,
+      displayName: safeName,
+      circuitId: safeCircuit,
+      liveryId: safeLivery,
+      kartNumber: safeNum,
+      bestLapMs: safeLap,
+      mode: safeMode,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
@@ -338,7 +434,7 @@ async function signOutGoogle() {
   emitAuthChanged();
 }
 
-async function saveRaceRecord({ circuitId, mode, lapMs, position, isRace }) {
+async function saveRaceRecord({ circuitId, mode, lapMs, position, isRace, liveryId, kartNumber, leaderboardMode }) {
   if (!db || !currentUser || !currentUser.emailVerified) return null;
   const uid = currentUser.uid;
   const safeCircuit = sanitizeCircuitId(circuitId);
@@ -451,6 +547,22 @@ async function saveRaceRecord({ circuitId, mode, lapMs, position, isRace }) {
     }
   }
 
+  // 4. Publish best lap to global leaderboard when eligible (>= 10s)
+  if (safeLap >= 10000) {
+    try {
+      await upsertLeaderboardEntry({
+        circuitId: safeCircuit,
+        bestLapMs: safeLap,
+        displayName: profileData.displayName,
+        liveryId,
+        kartNumber,
+        mode: leaderboardMode || (safeMode === 'practice' ? 'timeTrial' : 'race'),
+      });
+    } catch (_err) {
+      // Do not fail personal record saving if leaderboard sync is denied/unavailable.
+    }
+  }
+
   emitAuthChanged();
   return {
     name: profileData.displayName,
@@ -518,8 +630,10 @@ window.__APEX_FIREBASE__ = {
   sendPasswordReset,
   signOutGoogle,
   saveRaceRecord,
+  fetchLeaderboard,
+  upsertLeaderboardEntry,
   refreshHistory: async () => {
-    if (!currentUser) return [];
+    if (!currentUser || !currentUser.emailVerified) return [];
     raceHistory = await fetchRaceHistory(currentUser.uid);
     emitAuthChanged();
     return raceHistory;

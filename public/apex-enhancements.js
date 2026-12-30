@@ -87,7 +87,7 @@
     onlineError: '',
     onlineBusy: false,
     onlinePendingTimer: null,
-    openModal: null, // null | 'creator' | 'online' | 'customTracks' | 'history' | 'career' | 'careerResult'
+    openModal: null, // null | 'creator' | 'online' | 'customTracks' | 'history' | 'ranking' | 'career' | 'careerResult'
     hudMsg: '',
     hudMsgTimer: null,
     googleUser: null,
@@ -169,13 +169,75 @@
       return window.__APEX_TRACK_API__.getTracks();
     }
     return [
-      { id: 'valencia', shortName: 'Valencia FIA', name: 'Circuito Internacional Valencia' },
-      { id: 'monza', shortName: 'Monza Kart', name: 'Autódromo Karting Monza' },
-      { id: 'monaco', shortName: 'Mónaco F1', name: 'Circuito de Mónaco' },
-      { id: 'silverstone', shortName: 'Silverstone F1', name: 'Silverstone Grand Prix' },
-      { id: 'spa', shortName: 'Spa F1', name: 'Spa-Francorchamps' },
-      { id: 'km42', shortName: 'KM42', name: 'KM42' },
+      { id: 'km42', shortName: 'KM42', name: 'KM42', country: 'Chile', flagCode: 'cl' },
+      { id: 'zuera', shortName: 'Zuera', name: 'Circuito Internacional de Zuera', country: 'España', flagCode: 'es', storyOnly: true },
+      { id: 'lonato', shortName: 'Lonato', name: 'South Garda Karting', country: 'Italia', flagCode: 'it', storyOnly: true },
+      { id: 'sarno', shortName: 'Sarno', name: 'Circuito Internazionale Napoli', country: 'Italia', flagCode: 'it', storyOnly: true },
+      { id: 'adria', shortName: 'Adria', name: 'Adria Karting Raceway', country: 'Italia', flagCode: 'it', storyOnly: true },
+      { id: 'genk', shortName: 'Genk', name: 'Karting Genk · Home of Champions', country: 'Bélgica', flagCode: 'be', storyOnly: true },
+      { id: 'kristianstad', shortName: 'Kristianstad', name: 'Åsum Ring · Kristianstad', country: 'Suecia', flagCode: 'se', storyOnly: true },
+      { id: 'valencia', shortName: 'Valencia FIA', name: 'Circuito Internacional Valencia', country: 'España', flagCode: 'es' },
+      { id: 'monza', shortName: 'Monza Kart', name: 'Autódromo Karting Monza', country: 'Italia', flagCode: 'it' },
+      { id: 'monaco', shortName: 'Mónaco F1', name: 'Circuito de Mónaco', country: 'Mónaco', flagCode: 'mc' },
+      { id: 'silverstone', shortName: 'Silverstone F1', name: 'Silverstone Grand Prix', country: 'Reino Unido', flagCode: 'gb' },
+      { id: 'spa', shortName: 'Spa F1', name: 'Spa-Francorchamps', country: 'Bélgica', flagCode: 'be' },
     ];
+  }
+
+  const STORAGE_STORY_UNLOCKED = 'apex_story_unlocked_v1';
+  function getStoryUnlocked() {
+    try {
+      const raw = localStorage.getItem(STORAGE_STORY_UNLOCKED);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+  function markStoryUnlocked(circuitId) {
+    if (!circuitId) return;
+    const list = getStoryUnlocked();
+    if (!list.includes(circuitId)) {
+      list.push(circuitId);
+      try {
+        localStorage.setItem(STORAGE_STORY_UNLOCKED, JSON.stringify(list));
+      } catch {}
+    }
+    window.__APEX_STORY_UNLOCKED__ = list.slice();
+    const eng = getEngine();
+    if (eng) {
+      eng.completedCircuits = Array.isArray(eng.completedCircuits) ? eng.completedCircuits : [];
+      if (!eng.completedCircuits.includes(circuitId)) {
+        eng.completedCircuits.push(circuitId);
+      }
+    }
+    window.dispatchEvent(new CustomEvent('apex:story-unlocks-updated', { detail: list.slice() }));
+  }
+  // Hydrate immediately on boot so Carrera Rápida sees unlocked story tracks on frame 1
+  window.__APEX_STORY_UNLOCKED__ = getStoryUnlocked();
+
+  function renderFlagSvg(flagCode, countryName, width = 20, height = 14) {
+    const fc = String(flagCode || '').toLowerCase();
+    const label = escapeHtml(countryName || fc.toUpperCase());
+    let inner = '';
+    if (fc === 'cl') {
+      inner = `<rect width="28" height="10" fill="#fff"/><rect y="10" width="28" height="10" fill="#d52b1e"/><rect width="10" height="10" fill="#0039a6"/><polygon points="5,1.8 5.9,4.5 8.7,4.5 6.4,6.1 7.3,8.8 5,7.2 2.7,8.8 3.6,6.1 1.3,4.5 4.1,4.5" fill="#fff"/>`;
+    } else if (fc === 'es') {
+      inner = `<rect width="28" height="20" fill="#c60b1e"/><rect y="5" width="28" height="10" fill="#ffc400"/>`;
+    } else if (fc === 'it') {
+      inner = `<rect width="9.4" height="20" fill="#009246"/><rect x="9.3" width="9.4" height="20" fill="#fff"/><rect x="18.6" width="9.4" height="20" fill="#ce2b37"/>`;
+    } else if (fc === 'mc') {
+      inner = `<rect width="28" height="10" fill="#ce1126"/><rect y="10" width="28" height="10" fill="#fff"/>`;
+    } else if (fc === 'gb') {
+      inner = `<rect width="28" height="20" fill="#012169"/><path d="M0,0 L28,20 M28,0 L0,20" stroke="#fff" stroke-width="4"/><path d="M0,0 L28,20 M28,0 L0,20" stroke="#c8102e" stroke-width="2"/><path d="M14,0 V20 M0,10 H28" stroke="#fff" stroke-width="6"/><path d="M14,0 V20 M0,10 H28" stroke="#c8102e" stroke-width="3.4"/>`;
+    } else if (fc === 'be') {
+      inner = `<rect width="9.4" height="20" fill="#111"/><rect x="9.3" width="9.4" height="20" fill="#fdda24"/><rect x="18.6" width="9.4" height="20" fill="#ef3340"/>`;
+    } else if (fc === 'se') {
+      inner = `<rect width="28" height="20" fill="#006aa7"/><rect x="8" width="4" height="20" fill="#fecc00"/><rect y="8" width="28" height="4" fill="#fecc00"/>`;
+    } else {
+      return '';
+    }
+    return `<svg viewBox="0 0 28 20" width="${width}" height="${height}" aria-label="Bandera de ${label}" style="display:inline-block;vertical-align:middle;border-radius:3px;border:1px solid rgba(255,255,255,0.35);flex-shrink:0">${inner}</svg>`;
   }
 
   function syncPilotToEngine(name) {
@@ -463,7 +525,7 @@
       .apex-home-actions {
         grid-column: 1 / -1;
         display: grid;
-        grid-template-columns: 1.35fr 1.15fr 1fr 1fr;
+        grid-template-columns: 1.25fr 1fr 1fr 1fr 1fr;
         gap: 8px;
       }
       .apex-home-extras {
@@ -770,6 +832,51 @@
         border-color: #facc15;
         color: #fff;
       }
+      .apex-btn-ranking {
+        background: linear-gradient(135deg, #7c3aed 0%, #4f46e5 100%);
+        border-color: #c4b5fd;
+        color: #fff;
+      }
+      .apex-rank-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 10px;
+      }
+      .apex-rank-tab {
+        background: #141a26;
+        border: 1px solid rgba(255,255,255,0.14);
+        color: #cbd5e1;
+        border-radius: 999px;
+        padding: 5px 11px;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+        font-family: "Chakra Petch", sans-serif;
+        letter-spacing: 0.04em;
+        transition: all 0.14s ease;
+      }
+      .apex-rank-tab:hover { border-color: rgba(250,204,21,0.5); color: #fff; }
+      .apex-rank-tab.active {
+        background: linear-gradient(135deg, #facc15 0%, #eab308 100%);
+        border-color: #fef08a;
+        color: #0f172a;
+      }
+      .apex-rank-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 9px 12px;
+        border-radius: 10px;
+        background: rgba(255,255,255,0.04);
+        border: 1px solid rgba(255,255,255,0.08);
+        margin-bottom: 6px;
+      }
+      .apex-rank-row.p1 { background: linear-gradient(90deg, rgba(250,204,21,0.22), rgba(202,138,4,0.08)); border-color: rgba(250,204,21,0.55); }
+      .apex-rank-row.p2 { background: linear-gradient(90deg, rgba(226,232,240,0.18), rgba(148,163,184,0.06)); border-color: rgba(226,232,240,0.42); }
+      .apex-rank-row.p3 { background: linear-gradient(90deg, rgba(234,88,12,0.2), rgba(154,52,18,0.06)); border-color: rgba(251,146,60,0.45); }
+      .apex-rank-row.is-me { box-shadow: 0 0 0 1.5px rgba(250,204,21,0.8); }
       .apex-input {
         width: 100%;
         padding: 11px 14px;
@@ -803,6 +910,7 @@
       .apex-chip-btn:hover { border-color: #facc15; color: #fff; }
       .apex-chip-btn.accent { background: rgba(220,38,38,0.86); border-color: rgba(250,204,21,0.6); }
       .apex-chip-btn.online { background: rgba(22,163,74,0.86); border-color: #4ade80; }
+      .apex-chip-btn.ranking { background: rgba(109,40,217,0.86); border-color: #c4b5fd; }
 
       /* Mandatory horizontal / landscape orientation gate */
       #apex-landscape-gate {
@@ -1504,6 +1612,7 @@
         .apex-career-svg { height: 74px; }
         .apex-career-route { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .apex-home-actions { grid-template-columns: 1fr 1fr; }
+        #apex-enter-btn { grid-column: 1 / -1; }
       }
     `;
     document.head.appendChild(style);
@@ -1525,13 +1634,27 @@
   }
 
   window.__APEX_SAVE_RECORD__ = async (payload) => {
+    const eng = getEngine();
+    const rawLivery = String(payload.liveryId || eng?.settings?.liveryId || 'custom');
+    const allowedLiveries = new Set(['scuderia', 'birel', 'tony', 'papaya', 'custom']);
+    const liveryId = allowedLiveries.has(rawLivery) ? rawLivery : 'custom';
+    const kartNumber = String(payload.kartNumber || state.kartNumber || '07').replace(/\D/g, '').slice(0, 2) || '07';
+    const rawLbMode = String(payload.leaderboardMode || (state.onlineRoom ? 'online' : eng?.settings?.mode) || (payload.isRace ? 'race' : 'timeTrial'));
+    const allowedLbModes = new Set(['race', 'timeTrial', 'story', 'online']);
+    const leaderboardMode = allowedLbModes.has(rawLbMode) ? rawLbMode : (payload.isRace ? 'race' : 'timeTrial');
+
     const body = {
       pilotName: payload.pilotName || state.pilotName,
       circuitId: payload.circuitId || 'valencia',
       lapMs: payload.lapMs,
       position: payload.position || 0,
       isRace: !!payload.isRace,
+      liveryId,
+      kartNumber,
+      mode: leaderboardMode,
     };
+
+    const isVerifiedCloudUser = !!(state.googleUser && state.googleUser.emailVerified !== false);
 
     // Always persist to server JSON + localStorage for instant guest & leaderboard support
     try {
@@ -1542,7 +1665,7 @@
       });
       if (res.ok) {
         const data = await res.json();
-        if (data.pilot && !state.googleUser) {
+        if (data.pilot && !isVerifiedCloudUser) {
           state.records = data.pilot;
           localStorage.setItem(STORAGE_RECORDS, JSON.stringify(data.pilot));
           updateHomeStats();
@@ -1551,11 +1674,10 @@
       }
     } catch {}
 
-    // If signed in with Google, permanently persist to Firestore
+    // If signed in with a verified cloud account, permanently persist to Firestore
     const fb = window.__APEX_FIREBASE__;
     if (fb && fb.getUser && fb.getUser()) {
       try {
-        const eng = getEngine();
         const mode = eng?.settings?.mode === 'timeTrial' || !body.isRace ? 'practice' : 'race';
         const cloudPilot = await fb.saveRaceRecord({
           circuitId: body.circuitId,
@@ -1563,6 +1685,9 @@
           lapMs: body.lapMs,
           position: body.position,
           isRace: body.isRace,
+          liveryId,
+          kartNumber,
+          leaderboardMode,
         });
         if (cloudPilot) {
           state.records = cloudPilot;
@@ -1580,8 +1705,16 @@
   // Custom tracks loader (including seeded tracks from exported HTML snapshot)
   function applyCustomTracks(list) {
     if (!Array.isArray(list)) return;
-    state.customTracks = list;
+    const incomingIds = new Set(list.filter((t) => t && t.id).map((t) => t.id));
     const api = window.__APEX_TRACK_API__;
+    if (api && typeof api.removeTrack === 'function') {
+      for (const oldTr of (Array.isArray(state.customTracks) ? state.customTracks : [])) {
+        if (oldTr && oldTr.id && !incomingIds.has(oldTr.id)) {
+          api.removeTrack(oldTr.id);
+        }
+      }
+    }
+    state.customTracks = list;
     if (api) {
       for (const tr of list) {
         api.upsertTrack(tr);
@@ -1617,7 +1750,10 @@
                 <div class="apex-home-kicker">Simulador Oficial de Karting</div>
                 <div class="apex-home-title">APEX KARTING 3D</div>
               </div>
-              <div class="apex-home-badge">AK</div>
+              <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+                <button id="apex-home-settings-btn" type="button" class="apex-tool-btn" style="padding:6px 9px;font-size:11px;border-color:rgba(250,204,21,0.35);color:#fde68a" title="Ajustes de sonido e interfaz">Ajustes</button>
+                <div class="apex-home-badge">AK</div>
+              </div>
             </div>
 
             <div>
@@ -1666,6 +1802,7 @@
             <button id="apex-enter-btn" type="button" class="apex-btn apex-btn-primary" style="padding:10px 12px;font-size:14px">ENTRAR A LA PISTA</button>
             <button id="apex-home-story-btn" type="button" class="apex-btn apex-btn-story" style="font-size:12px;padding:9px 8px">MODO HISTORIA</button>
             <button id="apex-home-online-btn" type="button" class="apex-btn apex-btn-green" style="font-size:12px;padding:9px 8px">MODO ONLINE</button>
+            <button id="apex-home-ranking-btn" type="button" class="apex-btn apex-btn-ranking" style="font-size:12px;padding:9px 8px">RANKING</button>
             <button id="apex-home-creator-btn" type="button" class="apex-btn apex-btn-amber" style="font-size:12px;padding:9px 8px">MODO CREADOR</button>
           </div>
         </div>
@@ -1685,7 +1822,7 @@
     const inp = document.getElementById('apex-pilot-input');
     inp.addEventListener('change', () => {
       syncPilotToEngine(inp.value);
-      if (!state.googleUser) loadPilotRecords(state.pilotName);
+      if (!(state.googleUser && state.googleUser.emailVerified !== false)) loadPilotRecords(state.pilotName);
     });
     inp.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') enterGame();
@@ -1704,6 +1841,10 @@
       syncPilotToEngine(inp.value);
       openOnlineModal();
     });
+    document.getElementById('apex-home-ranking-btn').addEventListener('click', () => {
+      syncPilotToEngine(inp.value);
+      openRankingModal();
+    });
     document.getElementById('apex-home-creator-btn').addEventListener('click', () => {
       syncPilotToEngine(inp.value);
       openCreatorModal();
@@ -1712,6 +1853,12 @@
       syncPilotToEngine(inp.value);
       openCustomTracksModal();
     });
+    const hsBtn = document.getElementById('apex-home-settings-btn');
+    if (hsBtn) {
+      hsBtn.addEventListener('click', () => {
+        window.__APEX_UI_SFX__?.openSettingsModal?.();
+      });
+    }
   }
 
   function updateHomeCustomTracksButton() {
@@ -2248,6 +2395,8 @@
       ${googleChip}
       <button type="button" class="apex-chip-btn" id="apex-tb-mode" title="Cambiar modo de conducción">${modeLabel}</button>
       ${customBtn}
+      <button type="button" class="apex-chip-btn ranking" id="apex-tb-ranking">RANKING</button>
+      <button type="button" class="apex-chip-btn" id="apex-tb-settings" title="Ajustes de interfaz">AJUSTES</button>
       ${roomBadge}
       <button type="button" class="apex-chip-btn accent" id="apex-tb-creator">CREADOR</button>
     `;
@@ -2273,6 +2422,8 @@
     };
     const cb = bar.querySelector('#apex-tb-custom');
     if (cb) cb.onclick = openCustomTracksModal;
+    bar.querySelector('#apex-tb-ranking').onclick = () => openRankingModal();
+    bar.querySelector('#apex-tb-settings').onclick = () => window.__APEX_UI_SFX__?.openSettingsModal?.();
     bar.querySelector('#apex-tb-online').onclick = openOnlineModal;
     bar.querySelector('#apex-tb-creator').onclick = openCreatorModal;
   }
@@ -2544,24 +2695,31 @@
     },
   ];
 
+  // Modo Historia: empieza en Chile y avanza a pistas internacionales famosas de karting.
+  // Para agregar más pistas chilenas más adelante, insértalas justo después de la parada 1 (Chile).
   const WORLD_TOUR_CALENDAR = [
-    { round: 1, season: 1, seasonName: 'Copa Karting Club', country: 'España', city: 'Cheste', eventName: 'Open de Valencia', circuitId: 'valencia', lighting: 'day', laps: 3, aiCount: 7, difficulty: 'amateur', targetPos: 5, targetLapMs: 43000 },
-    { round: 2, season: 1, seasonName: 'Copa Karting Club', country: 'Chile', city: 'KM42', eventName: 'Gran Premio del Sur', circuitId: 'km42', lighting: 'sunset', laps: 3, aiCount: 8, difficulty: 'amateur', targetPos: 4, targetLapMs: 45000 },
-    { round: 3, season: 1, seasonName: 'Copa Karting Club', country: 'Italia', city: 'Lombardía', eventName: 'Trofeo de Monza', circuitId: 'monza', lighting: 'day', laps: 3, aiCount: 9, difficulty: 'amateur', targetPos: 3, targetLapMs: 40000 },
-    { round: 4, season: 1, seasonName: 'Copa Karting Club', country: 'Reino Unido', city: 'Northampton', eventName: 'Copa Silverstone', circuitId: 'silverstone', lighting: 'sunset', laps: 3, aiCount: 10, difficulty: 'pro', targetPos: 3, targetLapMs: 46000 },
-    { round: 5, season: 2, seasonName: 'Serie Internacional FIA', country: 'España', city: 'Cheste', eventName: 'Nocturna de Valencia', circuitId: 'valencia', lighting: 'night', laps: 4, aiCount: 11, difficulty: 'pro', targetPos: 3, targetLapMs: 39000 },
-    { round: 6, season: 2, seasonName: 'Serie Internacional FIA', country: 'Italia', city: 'Lombardía', eventName: 'Masters de Monza', circuitId: 'monza', lighting: 'sunset', laps: 4, aiCount: 12, difficulty: 'pro', targetPos: 3, targetLapMs: 37000 },
-    { round: 7, season: 2, seasonName: 'Serie Internacional FIA', country: 'Mónaco', city: 'Montecarlo', eventName: 'Clásico de Montecarlo', circuitId: 'monaco', lighting: 'day', laps: 4, aiCount: 12, difficulty: 'pro', targetPos: 2, targetLapMs: 42000 },
-    { round: 8, season: 2, seasonName: 'Serie Internacional FIA', country: 'Bélgica', city: 'Ardenas', eventName: 'Gran Final en Spa', circuitId: 'spa', lighting: 'sunset', laps: 4, aiCount: 14, difficulty: 'pro', targetPos: 1, targetLapMs: 49000 },
+    { round: 1, season: 1, seasonName: 'Temporada 1 · Inicio en Chile', country: 'Chile', flagCode: 'cl', city: 'KM42', eventName: 'Gran Premio de Chile · KM42', circuitId: 'km42', lighting: 'day', laps: 3, aiCount: 7, difficulty: 'amateur', targetPos: 5, targetLapMs: 45000 },
+    { round: 2, season: 2, seasonName: 'Temporada 2 · Tour Internacional', country: 'España', flagCode: 'es', city: 'Zaragoza', eventName: 'Internacional de Zuera', circuitId: 'zuera', lighting: 'day', laps: 3, aiCount: 8, difficulty: 'amateur', targetPos: 4, targetLapMs: 44000 },
+    { round: 3, season: 2, seasonName: 'Temporada 2 · Tour Internacional', country: 'Italia', flagCode: 'it', city: 'Lonato', eventName: 'South Garda Karting', circuitId: 'lonato', lighting: 'day', laps: 3, aiCount: 9, difficulty: 'amateur', targetPos: 4, targetLapMs: 39000 },
+    { round: 4, season: 2, seasonName: 'Temporada 2 · Tour Internacional', country: 'Italia', flagCode: 'it', city: 'Sarno', eventName: 'Internacional de Nápoles', circuitId: 'sarno', lighting: 'sunset', laps: 3, aiCount: 9, difficulty: 'pro', targetPos: 3, targetLapMs: 42000 },
+    { round: 5, season: 2, seasonName: 'Temporada 2 · Tour Internacional', country: 'Italia', flagCode: 'it', city: 'Véneto', eventName: 'Adria Karting Raceway', circuitId: 'adria', lighting: 'night', laps: 3, aiCount: 10, difficulty: 'pro', targetPos: 3, targetLapMs: 40000 },
+    { round: 6, season: 2, seasonName: 'Temporada 2 · Tour Internacional', country: 'Bélgica', flagCode: 'be', city: 'Limburgo', eventName: 'Karting Genk', circuitId: 'genk', lighting: 'day', laps: 3, aiCount: 10, difficulty: 'pro', targetPos: 3, targetLapMs: 41000 },
+    { round: 7, season: 2, seasonName: 'Temporada 2 · Tour Internacional', country: 'Suecia', flagCode: 'se', city: 'Escania', eventName: 'Åsum Ring · Kristianstad', circuitId: 'kristianstad', lighting: 'sunset', laps: 3, aiCount: 11, difficulty: 'pro', targetPos: 3, targetLapMs: 39500 },
+    { round: 8, season: 3, seasonName: 'Temporada 3 · Serie Mundial FIA', country: 'España', flagCode: 'es', city: 'Cheste', eventName: 'Open de Valencia', circuitId: 'valencia', lighting: 'sunset', laps: 3, aiCount: 11, difficulty: 'pro', targetPos: 3, targetLapMs: 39000 },
+    { round: 9, season: 3, seasonName: 'Temporada 3 · Serie Mundial FIA', country: 'Italia', flagCode: 'it', city: 'Lombardía', eventName: 'Masters de Monza', circuitId: 'monza', lighting: 'day', laps: 4, aiCount: 12, difficulty: 'pro', targetPos: 3, targetLapMs: 37000 },
+    { round: 10, season: 3, seasonName: 'Temporada 3 · Serie Mundial FIA', country: 'Reino Unido', flagCode: 'gb', city: 'Northampton', eventName: 'Copa Silverstone', circuitId: 'silverstone', lighting: 'sunset', laps: 4, aiCount: 12, difficulty: 'pro', targetPos: 2, targetLapMs: 46000 },
+    { round: 11, season: 3, seasonName: 'Temporada 3 · Serie Mundial FIA', country: 'Mónaco', flagCode: 'mc', city: 'Montecarlo', eventName: 'Clásico de Montecarlo', circuitId: 'monaco', lighting: 'day', laps: 4, aiCount: 13, difficulty: 'pro', targetPos: 2, targetLapMs: 42000 },
+    { round: 12, season: 3, seasonName: 'Temporada 3 · Serie Mundial FIA', country: 'Bélgica', flagCode: 'be', city: 'Ardenas', eventName: 'Gran Final en Spa', circuitId: 'spa', lighting: 'sunset', laps: 4, aiCount: 14, difficulty: 'pro', targetPos: 1, targetLapMs: 49000 },
   ];
 
   function createFreshCareer() {
     return {
       version: 1,
+      calendarVersion: 2,
       xp: 0,
       points: 0,
       teamId: 'barrio_viejo',
-      roundIndex: 0, // 0..11
+      roundIndex: 0, // 0..11 (empieza en Chile)
       stage: 'practice', // 'practice' | 'race'
       practiceDone: false,
       practiceBestMs: null,
@@ -2570,7 +2728,7 @@
       wins: 0,
       podiums: 0,
       declinedOffers: [],
-      results: [], // { round, country, eventName, position, points, xp, bestLapMs, teamName, hitObjective }
+      results: [],
       contractHistory: [{ teamId: 'barrio_viejo', round: 1 }],
     };
   }
@@ -2580,11 +2738,17 @@
       const saved = safeReadJson(STORAGE_CAREER, null);
       if (saved && saved.version === 1 && typeof saved.roundIndex === 'number') {
         state.career = { ...createFreshCareer(), ...saved };
+        if (saved.calendarVersion !== 2) {
+          state.career.calendarVersion = 2;
+          state.career.roundIndex = 0;
+          state.career.stage = 'practice';
+          state.career.practiceDone = false;
+          state.career.champion = false;
+        }
       } else {
         state.career = createFreshCareer();
       }
     }
-    // Keep progress inside current playable Karting/Academia tour (F1 is a future update)
     const curTeam = getCareerTeam(state.career.teamId);
     if (curTeam.comingSoon) {
       state.career.teamId = 'papaya_academy';
@@ -2857,6 +3021,8 @@
     career.racesCompleted += 1;
     if (position === 1) career.wins += 1;
     if (position <= 3) career.podiums += 1;
+    // Desbloquea la pista para Carrera Rápida al completarla en Modo Historia
+    markStoryUnlocked(round.circuitId);
     career.results = Array.isArray(career.results) ? career.results : [];
     career.results.push({
       round: round.round,
@@ -3061,9 +3227,10 @@
       const done = i < career.roundIndex || (career.champion && i === WORLD_TOUR_CALENDAR.length - 1);
       const current = !career.champion && i === career.roundIndex;
       const cls = done ? 'apex-career-stop done' : current ? 'apex-career-stop current' : 'apex-career-stop';
+      const flag = renderFlagSvg(r.flagCode, r.country, 16, 11);
       return `
         <div class="${cls}">
-          <div class="stop-num">${done ? '✓ ' : ''}${String(r.round).padStart(2, '0')} · ${escapeHtml(r.country)}</div>
+          <div class="stop-num" style="display:flex;align-items:center;gap:4px">${flag}<span>${done ? '✓ ' : ''}${String(r.round).padStart(2, '0')} · ${escapeHtml(r.country)}</span></div>
           <div style="font-weight:${current ? 700 : 500};margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(r.eventName)}</div>
         </div>
       `;
@@ -3124,7 +3291,7 @@
           <div class="apex-career-assign">
             <div style="min-width:0">
               <div style="font-size:11px;color:#38bdf8;font-weight:700">Próxima sesión asignada por tu equipo</div>
-              <div class="apex-font-display" style="font-size:21px;font-weight:700;color:#f8fafc;margin-top:2px">${escapeHtml(round.country)} · ${escapeHtml(round.eventName)}</div>
+              <div class="apex-font-display" style="font-size:21px;font-weight:700;color:#f8fafc;margin-top:2px;display:flex;align-items:center;gap:8px">${renderFlagSvg(round.flagCode, round.country, 24, 17)}<span>${escapeHtml(round.country)} · ${escapeHtml(round.eventName)}</span></div>
               <div class="apex-career-meta" style="margin-top:4px">
                 <strong>${escapeHtml(stageLabel)}</strong>
                 <span>·</span>
@@ -3315,6 +3482,220 @@
       await handleGoogleSignOut();
       closeModal();
     };
+  }
+
+  // Global Leaderboard / Ranking Modal (merges server JSON + verified Firestore /leaderboard)
+  let _rankingReqSeq = 0;
+  async function openRankingModal(initialCircuitId) {
+    state.openModal = 'ranking';
+    const bd = getModalBackdrop();
+    bd.classList.add('open');
+    const tracks = getAllTracks();
+    let activeCircuit = initialCircuitId || getEngine()?.settings?.circuitId || 'global';
+    if (activeCircuit !== 'global' && !tracks.some((t) => t.id === activeCircuit)) {
+      activeCircuit = 'global';
+    }
+
+    const trackLabel = (id) => {
+      if (id === 'global') return 'Global';
+      const found = tracks.find((t) => t.id === id);
+      return found ? (found.shortName || found.name) : id;
+    };
+
+    const modeLabel = (m) => {
+      if (m === 'timeTrial') return 'Contrarreloj';
+      if (m === 'story') return 'Historia';
+      if (m === 'online') return 'Online';
+      return 'Carrera';
+    };
+
+    const renderShell = (rows, loading, errMsg) => {
+      if (state.openModal !== 'ranking') return;
+      const myName = String(state.pilotName || '').trim().toLowerCase();
+      const myUid = String(state.googleUser?.uid || '');
+
+      const tabsHtml = [
+        { id: 'global', label: 'Global' },
+        ...tracks.map((t) => ({ id: t.id, label: t.shortName || t.name || t.id })),
+      ].map((tab) => `
+        <button type="button" class="apex-rank-tab${activeCircuit === tab.id ? ' active' : ''}" data-rank-circuit="${escapeHtml(tab.id)}">${escapeHtml(tab.label)}</button>
+      `).join('');
+
+      let bodyHtml = '';
+      if (loading) {
+        bodyHtml = `<div style="text-align:center;padding:24px 12px;color:#cbd5e1;font-size:13px">Cargando clasificación…</div>`;
+      } else if (errMsg) {
+        bodyHtml = `<div style="text-align:center;padding:24px 12px;color:#fca5a5;font-size:13px">${escapeHtml(errMsg)}</div>`;
+      } else if (!rows.length) {
+        bodyHtml = `<div style="text-align:center;padding:24px 12px;color:#94a3b8;font-size:13px">Aún no hay vueltas registradas${activeCircuit === 'global' ? '' : ` en ${escapeHtml(trackLabel(activeCircuit))}`}. ¡Marca el primer récord!</div>`;
+      } else {
+        bodyHtml = rows.map((row, idx) => {
+          const pos = idx + 1;
+          const posClass = pos === 1 ? 'p1' : pos === 2 ? 'p2' : pos === 3 ? 'p3' : '';
+          const isMe = (myUid && row.uid && row.uid === myUid) || (myName && String(row.displayName || '').trim().toLowerCase() === myName);
+          const posColor = pos === 1 ? '#facc15' : pos === 2 ? '#e2e8f0' : pos === 3 ? '#fb923c' : '#94a3b8';
+          const medal = pos === 1 ? '🥇' : pos === 2 ? '🥈' : pos === 3 ? '🥉' : `#${pos}`;
+          const metaText = activeCircuit === 'global'
+            ? `${row.wins ? `${row.wins} vic. · ` : ''}${row.races ? `${row.races} carr.` : modeLabel(row.mode)}`
+            : `${trackLabel(row.circuitId)} · #${row.kartNumber || '07'} · ${modeLabel(row.mode)}`;
+          const primaryVal = activeCircuit === 'global'
+            ? (row.bestLapMs >= 10000 ? fmtTime(row.bestLapMs) : `${row.wins || 0} vic.`)
+            : fmtTime(row.bestLapMs);
+          return `
+            <div class="apex-rank-row ${posClass}${isMe ? ' is-me' : ''}">
+              <div style="display:flex;align-items:center;gap:10px;min-width:0">
+                <div class="apex-font-mono" style="width:32px;text-align:center;font-size:14px;font-weight:800;color:${posColor};flex-shrink:0">${medal}</div>
+                <div style="min-width:0">
+                  <div style="display:flex;align-items:center;gap:6px;min-width:0">
+                    <span style="font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(row.displayName || 'Piloto')}</span>
+                    ${isMe ? `<span style="font-size:9px;font-weight:900;background:#facc15;color:#0f172a;padding:1px 6px;border-radius:999px;flex-shrink:0">TÚ</span>` : ''}
+                  </div>
+                  <div style="font-size:10.5px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(metaText)}</div>
+                </div>
+              </div>
+              <span class="apex-font-mono" style="color:${pos === 1 ? '#fde047' : '#f8fafc'};font-weight:800;font-size:13.5px;flex-shrink:0">${escapeHtml(primaryVal)}</span>
+            </div>
+          `;
+        }).join('');
+      }
+
+      bd.innerHTML = `
+        <div class="apex-modal apex-font-sans" style="max-width:560px">
+          <div class="apex-modal-hdr">
+            <div>
+              <div class="apex-font-display" style="font-size:21px;font-weight:700;color:#c4b5fd">RANKING GLOBAL</div>
+              <div style="font-size:11px;color:#94a3b8">Mejores tiempos registrados · ${escapeHtml(trackLabel(activeCircuit))}</div>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button type="button" class="apex-tool-btn" id="apex-rk-refresh">Actualizar</button>
+              <button type="button" class="apex-tool-btn" id="apex-m-close">Cerrar</button>
+            </div>
+          </div>
+          <div class="apex-rank-tabs">${tabsHtml}</div>
+          <div style="max-height:54vh;overflow-y:auto;padding-right:2px">${bodyHtml}</div>
+        </div>
+      `;
+      bd.querySelector('#apex-m-close').onclick = closeModal;
+      bd.querySelector('#apex-rk-refresh').onclick = () => loadRanking(activeCircuit);
+      bd.querySelectorAll('[data-rank-circuit]').forEach((btn) => {
+        btn.onclick = () => {
+          const cid = btn.getAttribute('data-rank-circuit') || 'global';
+          if (cid !== activeCircuit) {
+            activeCircuit = cid;
+            loadRanking(cid);
+          }
+        };
+      });
+    };
+
+    const loadRanking = async (cid) => {
+      const seq = ++_rankingReqSeq;
+      renderShell([], true, '');
+      const merged = [];
+      let hadAnySource = false;
+
+      // 1. Server records / leaderboard
+      try {
+        const qs = cid === 'global'
+          ? `/api/records?pilotName=${encodeURIComponent(state.pilotName || '')}`
+          : `/api/records?circuitId=${encodeURIComponent(cid)}&pilotName=${encodeURIComponent(state.pilotName || '')}`;
+        const res = await fetch(qs, { cache: 'no-store' });
+        if (res.ok) {
+          hadAnySource = true;
+          const data = await res.json();
+          const list = cid === 'global' ? (data.global || []) : (data.leaderboard || []);
+          for (const item of list) {
+            const name = String(item?.displayName || item?.name || 'Piloto').trim().slice(0, 28);
+            const bestLapMs = Math.round(Number(item?.bestLapMs || 0));
+            if (cid === 'global') {
+              merged.push({
+                id: String(item?.id || name),
+                uid: String(item?.uid || ''),
+                displayName: name,
+                circuitId: 'global',
+                bestLapMs,
+                wins: Number(item?.wins || 0),
+                races: Number(item?.races || 0),
+                kartNumber: String(item?.kartNumber || '07').slice(0, 2),
+                mode: String(item?.mode || 'race'),
+              });
+            } else if (Number.isFinite(bestLapMs) && bestLapMs >= 10000 && bestLapMs <= 600000) {
+              merged.push({
+                id: String(item?.id || `srv_${cid}_${name}`),
+                uid: String(item?.uid || ''),
+                displayName: name,
+                circuitId: String(item?.circuitId || cid),
+                bestLapMs,
+                kartNumber: String(item?.kartNumber || '07').slice(0, 2),
+                mode: String(item?.mode || 'race'),
+              });
+            }
+          }
+        }
+      } catch {}
+
+      // 2. Verified cloud Firestore leaderboard (per circuit)
+      const fb = window.__APEX_FIREBASE__;
+      if (cid !== 'global' && fb && fb.fetchLeaderboard && fb.getUser && fb.getUser()?.emailVerified) {
+        try {
+          const cloudRows = await fb.fetchLeaderboard(cid, 25);
+          hadAnySource = true;
+          for (const item of cloudRows || []) {
+            const bestLapMs = Math.round(Number(item?.bestLapMs || 0));
+            if (!Number.isFinite(bestLapMs) || bestLapMs < 10000 || bestLapMs > 600000) continue;
+            merged.push({
+              id: String(item?.id || `fb_${cid}_${merged.length}`),
+              uid: String(item?.uid || ''),
+              displayName: String(item?.displayName || 'Piloto').trim().slice(0, 28),
+              circuitId: String(item?.circuitId || cid),
+              bestLapMs,
+              kartNumber: String(item?.kartNumber || '07').slice(0, 2),
+              mode: String(item?.mode || 'race'),
+            });
+          }
+        } catch (err) {
+          console.warn('No se pudo leer ranking de Firestore:', err?.message || err);
+        }
+      }
+
+      if (seq !== _rankingReqSeq || state.openModal !== 'ranking') return;
+      if (!hadAnySource) {
+        renderShell([], false, 'No se pudo cargar la tabla clasificatoria.');
+        return;
+      }
+
+      const byPilot = new Map();
+      for (const row of merged) {
+        const key = String(row.displayName || 'Piloto').trim().toLowerCase();
+        const prev = byPilot.get(key);
+        if (!prev) {
+          byPilot.set(key, row);
+        } else if (cid === 'global') {
+          const prevBest = prev.bestLapMs >= 10000 ? prev.bestLapMs : Infinity;
+          const rowBest = row.bestLapMs >= 10000 ? row.bestLapMs : Infinity;
+          if (row.wins > prev.wins || (row.wins === prev.wins && rowBest < prevBest)) {
+            byPilot.set(key, row);
+          }
+        } else if (row.bestLapMs < prev.bestLapMs) {
+          byPilot.set(key, row);
+        }
+      }
+
+      const sorted = Array.from(byPilot.values()).sort((a, b) => {
+        if (cid === 'global') {
+          if ((b.wins || 0) !== (a.wins || 0)) return (b.wins || 0) - (a.wins || 0);
+          const ab = a.bestLapMs >= 10000 ? a.bestLapMs : Infinity;
+          const bb = b.bestLapMs >= 10000 ? b.bestLapMs : Infinity;
+          if (ab !== bb) return ab - bb;
+          return (b.races || 0) - (a.races || 0);
+        }
+        return a.bestLapMs - b.bestLapMs;
+      }).slice(0, 25);
+
+      renderShell(sorted, false, '');
+    };
+
+    loadRanking(activeCircuit);
   }
 
   // Custom Tracks Quick Picker Modal
@@ -3520,19 +3901,37 @@
   }
 
   function renderCreatorEditor(bd) {
+    const FLOOR_META = {
+      '-1': { label: 'Subt.', full: 'Subterráneo (-5 m)', color: '#38bdf8', road: '#075985', dash: [6, 5], badge: 'T' },
+      '0': { label: 'Piso 1', full: 'Piso 1 (0 m)', color: '#22c55e', road: '#334155', dash: null, badge: '1' },
+      '1': { label: 'Piso 2', full: 'Piso 2 (+5 m)', color: '#facc15', road: '#854d0e', dash: null, badge: '2' },
+      '2': { label: 'Piso 3', full: 'Piso 3 (+10 m)', color: '#f97316', road: '#9a3412', dash: null, badge: '3' },
+    };
     const ed = {
-      tool: 'road', // road | bridge | tunnel | tire | tree | grandstand | light | tireStack
+      tool: 'road', // road | level | bridge | tunnel | tire | tree | grandstand | light | tireStack
+      activeLevel: 0, // -1 | 0 | 1 | 2
       points: [],
+      levels: [],
       bridges: new Set(),
       tunnels: new Set(),
       tires: new Set(),
       props: [],
     };
 
+    const trackBadges = (t) => {
+      const chips = [];
+      const minL = typeof t.minLevel === 'number' ? t.minLevel : 0;
+      const maxL = typeof t.maxLevel === 'number' ? t.maxLevel : 0;
+      if (maxL >= 2) chips.push('<span style="font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(249,115,22,0.18);color:#fdba74;border:1px solid rgba(249,115,22,0.4)">3 pisos</span>');
+      else if (maxL === 1) chips.push('<span style="font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(250,204,21,0.16);color:#fde047;border:1px solid rgba(250,204,21,0.35)">2 pisos</span>');
+      if (minL < 0 || t.hasTunnel) chips.push('<span style="font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(56,189,248,0.16);color:#7dd3fc;border:1px solid rgba(56,189,248,0.35)">Subterráneo</span>');
+      return chips.length ? ' ' + chips.join(' ') : '';
+    };
+
     const existingHtml = () => state.customTracks.length
       ? state.customTracks.map((t) => `
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:9px;background:#141b28;border:1px solid rgba(255,255,255,0.08);margin-bottom:6px;font-size:12px">
-            <span><strong>${escapeHtml(t.name)}</strong> <span style="color:#94a3b8">(${t.lengthMeters} m)</span></span>
+            <span style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><strong>${escapeHtml(t.name)}</strong> <span style="color:#94a3b8">(${t.lengthMeters} m)</span>${trackBadges(t)}</span>
             <div style="display:flex;gap:6px">
               <button type="button" class="apex-tool-btn" data-ed-play="${escapeHtml(t.id)}">Jugar</button>
               <button type="button" class="apex-tool-btn" style="color:#fca5a5" data-ed-del="${escapeHtml(t.id)}">Borrar</button>
@@ -3546,7 +3945,7 @@
         <div class="apex-modal-hdr">
           <div>
             <div class="apex-font-display" style="font-size:21px;font-weight:700;color:#facc15">CREADOR DE PISTAS</div>
-            <div style="font-size:11px;color:#94a3b8">Sesión: ${escapeHtml(state.creatorEmail)}</div>
+            <div style="font-size:11px;color:#94a3b8">Sesión: ${escapeHtml(state.creatorEmail)} · Soporta túnel subterráneo y hasta 3 pisos</div>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
             <button type="button" class="apex-btn apex-btn-green" id="apex-c-dl" style="padding:7px 12px;font-size:12px">DESCARGAR HTML</button>
@@ -3556,8 +3955,9 @@
         </div>
         <div id="apex-dl-fallback" style="display:none;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:rgba(22,163,74,0.12);border:1px solid rgba(74,222,128,0.38);border-radius:10px;padding:8px 10px;margin-bottom:10px"></div>
 
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:7px">
           <button type="button" class="apex-tool-btn active" data-tool="road">Pavimento</button>
+          <button type="button" class="apex-tool-btn" data-tool="level">Cambiar piso</button>
           <button type="button" class="apex-tool-btn" data-tool="bridge">Puente</button>
           <button type="button" class="apex-tool-btn" data-tool="tunnel">Túnel</button>
           <button type="button" class="apex-tool-btn" data-tool="tire">Neumáticos</button>
@@ -3567,11 +3967,26 @@
           <button type="button" class="apex-tool-btn" data-tool="tireStack">Pila</button>
         </div>
 
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 8px;border-radius:10px;background:#0f172a;border:1px solid rgba(255,255,255,0.09);margin-bottom:8px">
+          <span style="font-size:10px;font-weight:700;text-transform:uppercase;color:#94a3b8;margin-right:2px">Altura / Piso:</span>
+          <button type="button" class="apex-tool-btn" data-level="-1" style="border-color:rgba(56,189,248,0.5);color:#7dd3fc">Subterráneo (-5m)</button>
+          <button type="button" class="apex-tool-btn active" data-level="0" style="border-color:rgba(34,197,94,0.5);color:#86efac">Piso 1 (0m)</button>
+          <button type="button" class="apex-tool-btn" data-level="1" style="border-color:rgba(250,204,21,0.5);color:#fde047">Piso 2 (+5m)</button>
+          <button type="button" class="apex-tool-btn" data-level="2" style="border-color:rgba(249,115,22,0.5);color:#fdba74">Piso 3 (+10m)</button>
+        </div>
+
         <canvas id="apex-ed-canvas" width="760" height="390" style="width:100%;height:auto;border-radius:12px;border:1px solid rgba(255,255,255,0.16);background:#1b281c;cursor:crosshair;touch-action:none"></canvas>
-        <div id="apex-ed-hint" style="font-size:11px;color:#94a3b8;margin:6px 0 10px">Haz clic en el mapa para trazar puntos de pavimento. El primer punto será la línea de Salida/Meta.</div>
+        <div style="margin-top:6px">
+          <div style="display:flex;justify-content:space-between;font-size:10px;color:#94a3b8;margin-bottom:2px">
+            <span>Perfil de elevación (vista lateral)</span>
+            <span id="apex-ed-stats">0 puntos · 1 nivel</span>
+          </div>
+          <canvas id="apex-ed-elev" width="760" height="72" style="width:100%;height:auto;border-radius:8px;border:1px solid rgba(255,255,255,0.1);background:#0b1220"></canvas>
+        </div>
+        <div id="apex-ed-hint" style="font-size:11px;color:#94a3b8;margin:6px 0 10px">Haz clic en el mapa para trazar puntos en el piso elegido. Las transiciones entre pisos generan rampas suaves y el nivel Subterráneo crea un túnel iluminado.</div>
 
         <div style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:8px;margin-bottom:10px">
-          <input id="apex-ed-name" class="apex-input" placeholder="Nombre de la pista (ej. Costa Verde)" maxlength="26" />
+          <input id="apex-ed-name" class="apex-input" placeholder="Nombre de la pista (ej. Torre Subterránea)" maxlength="26" />
           <input id="apex-ed-width" type="number" class="apex-input" min="7.6" max="12" step="0.2" value="9.2" title="Ancho (m)" />
           <input id="apex-ed-kerb" type="color" class="apex-input" style="padding:4px" value="#e11d48" title="Color pianitos" />
           <input id="apex-ed-bar" type="color" class="apex-input" style="padding:4px" value="#16a34a" title="Color barreras" />
@@ -3581,6 +3996,7 @@
           <button type="button" class="apex-tool-btn" id="apex-ed-undo">Deshacer</button>
           <button type="button" class="apex-tool-btn" id="apex-ed-clear">Limpiar</button>
           <button type="button" class="apex-tool-btn" id="apex-ed-sample">Plantilla rápida</button>
+          <button type="button" class="apex-tool-btn" id="apex-ed-sample-3f" style="border-color:rgba(249,115,22,0.55);color:#fdba74">Plantilla 3 pisos</button>
           <button type="button" class="apex-btn apex-btn-primary" id="apex-ed-save" style="margin-left:auto;padding:9px 18px;font-size:14px">GUARDAR Y AGREGAR AL JUEGO</button>
         </div>
 
@@ -3593,7 +4009,15 @@
 
     const canvas = bd.querySelector('#apex-ed-canvas');
     const ctx = canvas.getContext('2d');
+    const elevCanvas = bd.querySelector('#apex-ed-elev');
+    const ectx = elevCanvas.getContext('2d');
+    const statsEl = bd.querySelector('#apex-ed-stats');
     const WORLD = 140; // [-140..140] m
+
+    const getLv = (i) => {
+      const v = ed.levels[i];
+      return typeof v === 'number' && Number.isFinite(v) ? Math.max(-1, Math.min(2, Math.round(v))) : 0;
+    };
 
     const toWorld = (cx, cy) => [
       Number(((cx / canvas.width - 0.5) * WORLD * 2).toFixed(1)),
@@ -3604,6 +4028,63 @@
       (z / (WORLD * 1.45) + 0.5) * canvas.height,
     ];
 
+    const drawElevation = () => {
+      const W = elevCanvas.width, H = elevCanvas.height;
+      ectx.clearRect(0, 0, W, H);
+      const yFor = (lv) => {
+        // lv: -1 (bottom) .. 2 (top)
+        const norm = (lv + 1) / 3;
+        return H - 14 - norm * (H - 28);
+      };
+      // Level guide lines
+      [-1, 0, 1, 2].forEach((lv) => {
+        const y = yFor(lv);
+        ectx.strokeStyle = lv === 0 ? 'rgba(34,197,94,0.35)' : lv === -1 ? 'rgba(56,189,248,0.28)' : 'rgba(255,255,255,0.1)';
+        ectx.lineWidth = lv === 0 ? 1.5 : 1;
+        ectx.setLineDash(lv === 0 ? [] : [4, 4]);
+        ectx.beginPath(); ectx.moveTo(36, y); ectx.lineTo(W - 10, y); ectx.stroke();
+        ectx.setLineDash([]);
+        ectx.fillStyle = FLOOR_META[String(lv)].color;
+        ectx.font = 'bold 9px sans-serif';
+        ectx.textAlign = 'left';
+        ectx.textBaseline = 'middle';
+        ectx.fillText(lv === -1 ? 'SUBT' : `P${lv + 1}`, 6, y);
+      });
+
+      if (ed.points.length < 2) {
+        ectx.fillStyle = 'rgba(148,163,184,0.5)';
+        ectx.font = '11px sans-serif';
+        ectx.textAlign = 'center';
+        ectx.fillText('Agrega puntos para ver las subidas, bajadas y túnel subterráneo', W / 2, H / 2);
+        return;
+      }
+
+      const n = ed.points.length;
+      const xFor = (i) => 42 + (i / n) * (W - 56);
+      // Draw closed profile curve
+      ectx.lineWidth = 3.2;
+      ectx.lineJoin = 'round';
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        const lvA = getLv(i), lvB = getLv(j);
+        const x0 = xFor(i), y0 = yFor(lvA);
+        const x1 = i === n - 1 ? W - 14 : xFor(j), y1 = yFor(lvB);
+        const meta = FLOOR_META[String(Math.min(lvA, lvB) < 0 ? -1 : Math.max(lvA, lvB))];
+        ectx.strokeStyle = meta.color;
+        ectx.beginPath();
+        ectx.moveTo(x0, y0);
+        const mx = (x0 + x1) * 0.5;
+        ectx.bezierCurveTo(mx, y0, mx, y1, x1, y1);
+        ectx.stroke();
+      }
+      // Points
+      for (let i = 0; i < n; i++) {
+        const lv = getLv(i);
+        ectx.fillStyle = i === 0 ? '#ffffff' : FLOOR_META[String(lv)].color;
+        ectx.beginPath(); ectx.arc(xFor(i), yFor(lv), i === 0 ? 4 : 3, 0, Math.PI * 2); ectx.fill();
+      }
+    };
+
     const draw = () => {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       // Grid
@@ -3612,48 +4093,76 @@
       for (let x = 0; x < canvas.width; x += 38) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke(); }
       for (let y = 0; y < canvas.height; y += 38) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke(); }
 
-      // Track ribbon
+      // Track segments colored by floor level (drawn lower floors first so upper floors overlap cleanly)
       if (ed.points.length >= 2) {
-        ctx.beginPath();
-        ed.points.forEach(([x, z], i) => {
-          const [cx, cy] = toCanvas(x, z);
-          if (i === 0) ctx.moveTo(cx, cy);
-          else ctx.lineTo(cx, cy);
-        });
-        if (ed.points.length >= 3) ctx.closePath();
-        ctx.strokeStyle = '#334155';
-        ctx.lineWidth = 22;
+        const segCount = ed.points.length >= 3 ? ed.points.length : ed.points.length - 1;
+        const segs = [];
+        for (let i = 0; i < segCount; i++) {
+          const j = (i + 1) % ed.points.length;
+          const lvA = getLv(i), lvB = getLv(j);
+          segs.push({ i, j, lvA, lvB, order: (lvA + lvB) * 0.5 });
+        }
+        segs.sort((a, b) => a.order - b.order);
+
         ctx.lineJoin = 'round';
         ctx.lineCap = 'round';
-        ctx.stroke();
+        for (const seg of segs) {
+          const [x0, y0] = toCanvas(ed.points[seg.i][0], ed.points[seg.i][1]);
+          const [x1, y1] = toCanvas(ed.points[seg.j][0], ed.points[seg.j][1]);
+          const isSub = seg.lvA < 0 || seg.lvB < 0;
+          const topLv = Math.max(seg.lvA, seg.lvB);
+          const meta = FLOOR_META[String(isSub && Math.min(seg.lvA, seg.lvB) < 0 && topLv <= 0 ? -1 : topLv)];
 
-        ctx.strokeStyle = '#94a3b8';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([6, 6]);
-        ctx.stroke();
-        ctx.setLineDash([]);
+          // Outer border/deck shadow for elevated segments
+          if (topLv >= 1) {
+            ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+            ctx.lineWidth = 26;
+            ctx.beginPath(); ctx.moveTo(x0, y0 + 2); ctx.lineTo(x1, y1 + 2); ctx.stroke();
+          }
+
+          ctx.strokeStyle = isSub ? '#075985' : meta.road;
+          ctx.lineWidth = 22;
+          ctx.setLineDash(isSub ? [8, 5] : []);
+          ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Centerline color showing ramp / floor level
+          const grad = ctx.createLinearGradient(x0, y0, x1, y1);
+          grad.addColorStop(0, FLOOR_META[String(seg.lvA)].color);
+          grad.addColorStop(1, FLOOR_META[String(seg.lvB)].color);
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = seg.lvA !== seg.lvB ? 3.5 : 2.2;
+          ctx.setLineDash(isSub ? [5, 4] : seg.lvA !== seg.lvB ? [4, 3] : [6, 6]);
+          ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+          ctx.setLineDash([]);
+        }
       }
 
-      // Highlight bridge / tunnel / tire points
+      // Highlight bridge / tunnel / tire points + floor ring
       ed.points.forEach(([x, z], i) => {
         const [cx, cy] = toCanvas(x, z);
+        const lv = getLv(i);
+        const meta = FLOOR_META[String(lv)];
         if (ed.bridges.has(i)) {
           ctx.fillStyle = '#facc15';
-          ctx.beginPath(); ctx.arc(cx, cy, 13, 0, Math.PI * 2); ctx.fill();
-        } else if (ed.tunnels.has(i)) {
+          ctx.beginPath(); ctx.arc(cx, cy, 14, 0, Math.PI * 2); ctx.fill();
+        } else if (ed.tunnels.has(i) || lv < 0) {
           ctx.fillStyle = '#38bdf8';
           ctx.beginPath(); ctx.arc(cx, cy, 13, 0, Math.PI * 2); ctx.fill();
         } else if (ed.tires.has(i)) {
           ctx.fillStyle = '#ef4444';
-          ctx.beginPath(); ctx.arc(cx, cy, 11, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(cx, cy, 12, 0, Math.PI * 2); ctx.fill();
         }
-        ctx.fillStyle = i === 0 ? '#ffffff' : '#22c55e';
-        ctx.beginPath(); ctx.arc(cx, cy, i === 0 ? 7 : 5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = i === 0 ? '#ffffff' : meta.color;
+        ctx.beginPath(); ctx.arc(cx, cy, i === 0 ? 8.5 : 7.5, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
         ctx.fillStyle = '#0f172a';
         ctx.font = 'bold 9px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(i === 0 ? 'S' : String(i), cx, cy);
+        ctx.fillText(i === 0 ? 'S' : lv === -1 ? 'T' : String(lv + 1), cx, cy + 0.5);
       });
 
       // Props
@@ -3662,6 +4171,15 @@
         ctx.fillStyle = p.type === 'tree' ? '#16a34a' : p.type === 'grandstand' ? '#f59e0b' : p.type === 'light' ? '#fef08a' : '#f43f5e';
         ctx.beginPath(); ctx.arc(cx, cy, 6, 0, Math.PI * 2); ctx.fill();
       }
+
+      if (statsEl) {
+        const minL = ed.levels.length ? Math.min(0, ...ed.levels) : 0;
+        const maxL = ed.levels.length ? Math.max(0, ...ed.levels) : 0;
+        const floors = 1 + maxL - minL;
+        const hasSub = minL < 0 || ed.tunnels.size > 0;
+        statsEl.textContent = `${ed.points.length} puntos · ${floors} ${floors === 1 ? 'nivel' : 'niveles'}${hasSub ? ' · con túnel subterráneo' : ''}`;
+      }
+      drawElevation();
     };
 
     const nearestIdx = (wx, wz) => {
@@ -3673,6 +4191,19 @@
       return best;
     };
 
+    const setActiveLevel = (lv) => {
+      ed.activeLevel = Math.max(-1, Math.min(2, Number(lv) || 0));
+      bd.querySelectorAll('[data-level]').forEach((b) => {
+        b.classList.toggle('active', Number(b.getAttribute('data-level')) === ed.activeLevel);
+      });
+      const hint = bd.querySelector('#apex-ed-hint');
+      if (hint) {
+        hint.textContent = ed.tool === 'level'
+          ? `Toca un punto del mapa para asignarle ${FLOOR_META[String(ed.activeLevel)].full}.`
+          : `Nuevo punto en ${FLOOR_META[String(ed.activeLevel)].full}. Las diferencias entre pisos crean rampas suaves.`;
+      }
+    };
+
     canvas.addEventListener('pointerdown', (e) => {
       const rect = canvas.getBoundingClientRect();
       const cx = (e.clientX - rect.left) * (canvas.width / rect.width);
@@ -3680,6 +4211,18 @@
       const [wx, wz] = toWorld(cx, cy);
       if (ed.tool === 'road') {
         ed.points.push([wx, wz]);
+        ed.levels.push(ed.activeLevel);
+      } else if (ed.tool === 'level') {
+        const idx = nearestIdx(wx, wz);
+        if (idx >= 0) {
+          ed.levels[idx] = ed.activeLevel;
+          if (ed.activeLevel < 0) {
+            ed.bridges.delete(idx);
+            ed.tunnels.add(idx);
+          } else {
+            ed.tunnels.delete(idx);
+          }
+        }
       } else if (ed.tool === 'bridge' || ed.tool === 'tunnel' || ed.tool === 'tire') {
         const idx = nearestIdx(wx, wz);
         if (idx >= 0) {
@@ -3696,14 +4239,25 @@
       draw();
     });
 
+    bd.querySelectorAll('[data-level]').forEach((btn) => {
+      btn.onclick = () => {
+        setActiveLevel(Number(btn.getAttribute('data-level')));
+        if (ed.points.length >= 3 && ed.tool !== 'road') {
+          ed.tool = 'level';
+          bd.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('active', b.getAttribute('data-tool') === 'level'));
+        }
+      };
+    });
+
     bd.querySelectorAll('[data-tool]').forEach((btn) => {
       btn.onclick = () => {
         ed.tool = btn.getAttribute('data-tool');
         bd.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('active', b === btn));
         const hints = {
-          road: 'Haz clic en el mapa para añadir puntos del trazado. El punto S es Salida/Meta.',
+          road: `Haz clic en el mapa para añadir puntos en ${FLOOR_META[String(ed.activeLevel)].full}. El punto S es Salida/Meta.`,
+          level: `Haz clic sobre cualquier punto del trazado para cambiarlo a ${FLOOR_META[String(ed.activeLevel)].full}.`,
           bridge: 'Haz clic sobre un punto del trazado para marcar/quitar un PUENTE elevado.',
-          tunnel: 'Haz clic sobre un punto del trazado para marcar/quitar un TÚNEL.',
+          tunnel: 'Haz clic sobre un punto del trazado para marcar/quitar un TÚNEL extra.',
           tire: 'Haz clic sobre un punto para marcar/quitar zona de NEUMÁTICOS.',
           tree: 'Haz clic alrededor de la pista para colocar un ÁRBOL.',
           grandstand: 'Haz clic afuera de la pista para colocar una GRADA.',
@@ -3719,12 +4273,13 @@
       else if (ed.points.length) {
         const last = ed.points.length - 1;
         ed.points.pop();
+        ed.levels.pop();
         ed.bridges.delete(last); ed.tunnels.delete(last); ed.tires.delete(last);
       }
       draw();
     };
     bd.querySelector('#apex-ed-clear').onclick = () => {
-      ed.points = []; ed.bridges.clear(); ed.tunnels.clear(); ed.tires.clear(); ed.props = [];
+      ed.points = []; ed.levels = []; ed.bridges.clear(); ed.tunnels.clear(); ed.tires.clear(); ed.props = [];
       draw();
     };
     bd.querySelector('#apex-ed-sample').onclick = () => {
@@ -3732,6 +4287,7 @@
         [0, 68], [-55, 68], [-92, 42], [-96, -24], [-58, -66],
         [4, -52], [44, -72], [96, -42], [94, 24], [58, 68],
       ];
+      ed.levels = ed.points.map(() => 0);
       ed.bridges = new Set([5]);
       ed.tunnels = new Set([9]);
       ed.tires = new Set([2, 7]);
@@ -3742,6 +4298,38 @@
         { type: 'light', x: -35, z: 82, rotY: 0 },
       ];
       draw();
+    };
+    bd.querySelector('#apex-ed-sample-3f').onclick = () => {
+      ed.points = [
+        [0, 74],      // 0: S/F Piso 1 (0m)
+        [-58, 74],    // 1: Piso 1 (0m)
+        [-102, 44],   // 2: Bajada al subterráneo (-1)
+        [-104, -18],  // 3: Túnel subterráneo (-1)
+        [-64, -68],   // 4: Túnel subterráneo (-1)
+        [-4, -74],    // 5: Salida a Piso 1 (0m)
+        [58, -72],    // 6: Subida a Piso 2 (+1)
+        [106, -38],   // 7: Piso 2 (+1)
+        [108, 22],    // 8: Subida a Piso 3 (+2)
+        [68, 68],     // 9: Piso 3 (+2)
+        [34, 42],     // 10: Piso 2 (+1) bajada suave
+        [24, 74],     // 11: Entrada a Piso 1 (0m)
+      ];
+      ed.levels = [0, 0, -1, -1, -1, 0, 1, 1, 2, 2, 1, 0];
+      ed.bridges = new Set();
+      ed.tunnels = new Set();
+      ed.tires = new Set([1, 7, 9]);
+      ed.props = [
+        { type: 'grandstand', x: -12, z: 96, rotY: 0 },
+        { type: 'light', x: -55, z: 90, rotY: 0 },
+        { type: 'light', x: 55, z: 90, rotY: 0 },
+        { type: 'tree', x: -124, z: 0, rotY: 0 },
+        { type: 'tree', x: 126, z: -12, rotY: 0 },
+        { type: 'tireStack', x: 84, z: 82, rotY: 0 },
+      ];
+      const nameIn = bd.querySelector('#apex-ed-name');
+      if (nameIn && !nameIn.value.trim()) nameIn.value = 'Torre 3 Pisos';
+      draw();
+      showToast('Plantilla 3 pisos con túnel subterráneo cargada.');
     };
 
     bd.querySelector('#apex-c-dl').onclick = () => downloadGameHtml(bd);
@@ -3807,6 +4395,7 @@
           kerbColorA: bd.querySelector('#apex-ed-kerb').value,
           barrierColorA: bd.querySelector('#apex-ed-bar').value,
           points: ed.points,
+          pointLevels: ed.points.map((_p, i) => getLv(i)),
           bridgeIndices: [...ed.bridges],
           tunnelIndices: [...ed.tunnels],
           tireIndices: [...ed.tires],
@@ -7601,7 +8190,7 @@
     return drvObj;
   }
 
-  function updateRealisticDriverPose(drv, steerAngle, lateralG, longitudinalG, throttle, brake, speedMs, kerbVib, timeSec, phaseOffset = 0) {
+  function updateRealisticDriverPose(drv, steerAngle, lateralG, longitudinalG, throttle, brake, speedMs, kerbVib, timeSec, phaseOffset = 0, tuck = 0, handUp = 0) {
     if (!drv || !realisticDriverGeoCache || !realisticDriverTemp) return;
     const geos = realisticDriverGeoCache;
     const tmp = realisticDriverTemp;
@@ -7614,10 +8203,14 @@
     const brk = clampVal(Number.isFinite(brake) ? brake : 0, 0, 1);
     const spd = Math.abs(Number.isFinite(speedMs) ? speedMs : 0);
     const vib = Number.isFinite(kerbVib) ? kerbVib : 0;
+    const tuckTarget = clampVal(Number.isFinite(tuck) ? tuck : 0, 0, 1);
+    const handTarget = clampVal(Number.isFinite(handUp) ? handUp : 0, 0, 1);
+    drv._tuckSmooth = (drv._tuckSmooth || 0) + (tuckTarget - (drv._tuckSmooth || 0)) * 0.22;
+    drv._handSmooth = (drv._handSmooth || 0) + (handTarget - (drv._handSmooth || 0)) * 0.24;
 
-    // Smooth subtle lean in corners, slight pitch on throttle/brake, speed micro-vibration
+    // Smooth subtle lean in corners, slight pitch on throttle/brake, aerodynamic tuck & micro-vibration
     const targetLeanZ = clampVal(latG * 0.055 + sAng * 0.14, -0.14, 0.14);
-    const targetLeanX = clampVal(-lonG * 0.045 + brk * 0.055 - thr * 0.032, -0.075, 0.095);
+    const targetLeanX = clampVal(-lonG * 0.045 + brk * 0.055 - thr * 0.032 + drv._tuckSmooth * 0.30, -0.075, 0.42);
     const targetHeadYaw = clampVal(-sAng * 0.65, -0.42, 0.42);
     drv.leanZ += (targetLeanZ - drv.leanZ) * 0.22;
     drv.leanX += (targetLeanX - drv.leanX) * 0.22;
@@ -7629,13 +8222,17 @@
     const microY = (Math.sin(timeSec * 44 + phaseOffset) * 0.0020 + Math.sin(timeSec * 71 + phaseOffset * 1.4) * 0.0010) * spdFactor + vib * 0.004;
     const microX = Math.sin(timeSec * 36 + phaseOffset * 2.1) * 0.0012 * spdFactor;
 
-    // Apply torso lean & subtle vibration
-    drv.torsoPivot.position.set(geos.hipBase.x + microX, geos.hipBase.y + microY, geos.hipBase.z);
+    // Apply torso lean, aerodynamic tuck drop, & subtle vibration
+    drv.torsoPivot.position.set(
+      geos.hipBase.x + microX,
+      geos.hipBase.y + microY - drv._tuckSmooth * 0.075,
+      geos.hipBase.z + drv._tuckSmooth * 0.055
+    );
     drv.torsoPivot.rotation.set(drv.leanX, 0, drv.leanZ, 'XYZ');
 
     // Head turns into the corner, subtle counter-tilt & pitch micro-vibration
     drv.headGroup.rotation.set(
-      vib * 0.9 + Math.sin(timeSec * 52 + phaseOffset) * 0.006 * spdFactor,
+      vib * 0.9 + Math.sin(timeSec * 52 + phaseOffset) * 0.006 * spdFactor - drv._tuckSmooth * 0.14,
       drv.headYaw,
       -drv.leanZ * 0.55,
       'XYZ'
@@ -7656,10 +8253,19 @@
     tmp.vC.copy(geos.gripL).applyQuaternion(tmp.qWheel).add(geos.wheelCenter);
     tmp.vD.copy(geos.gripR).applyQuaternion(tmp.qWheel).add(geos.wheelCenter);
 
+    // Optional raised left hand wave/signal (gamepadHandUp)
+    const hu = drv._handSmooth || 0;
+    if (hu > 0.01) {
+      const wave = Math.sin(timeSec * 9.5) * 0.045 * hu;
+      tmp.vC.x += (-0.28 + wave - tmp.vC.x) * hu;
+      tmp.vC.y += (0.98 - tmp.vC.y) * hu;
+      tmp.vC.z += (0.12 - tmp.vC.z) * hu;
+    }
+
     // Natural outward & downward elbow bend
     tmp.vE.lerpVectors(tmp.vA, tmp.vC, 0.48);
-    tmp.vE.x -= 0.068;
-    tmp.vE.y -= 0.062;
+    tmp.vE.x -= 0.068 * (1 - hu * 0.5);
+    tmp.vE.y -= 0.062 * (1 - hu * 1.4);
     tmp.vF.lerpVectors(tmp.vB, tmp.vD, 0.48);
     tmp.vF.x += 0.068;
     tmp.vF.y -= 0.062;
@@ -7671,7 +8277,7 @@
     orientLimbSegment(drv.upperArmR, tmp.vB, tmp.vF, tmp.vDir, geos.upAxis);
     orientLimbSegment(drv.forearmR, tmp.vF, tmp.vD, tmp.vDir, geos.upAxis);
 
-    // Keep gloves firmly gripping the steering wheel rim at 9 and 3 o'clock
+    // Keep gloves firmly gripping the steering wheel rim at 9 and 3 o'clock (left lifts when waving)
     drv.gloveL.position.copy(tmp.vC);
     drv.gloveR.position.copy(tmp.vD);
     drv.gloveL.quaternion.copy(tmp.qWheel);
@@ -8041,7 +8647,9 @@
             kState.speedMs || 0,
             kState.kerbVibration || 0,
             tSec,
-            i * 1.37
+            i * 1.37,
+            kState.isPlayer ? (eng.gamepadTuck || 0) : 0,
+            kState.isPlayer ? (eng.gamepadHandUp || 0) : 0
           );
         }
       }
