@@ -1,32 +1,65 @@
-import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js';
-import {
-  getAuth,
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  signInWithPopup,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  signOut,
-} from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
-import {
-  getFirestore,
-  initializeFirestore,
-  doc,
-  getDoc,
-  getDocFromServer,
-  setDoc,
-  updateDoc,
-  addDoc,
-  collection,
-  query,
-  where,
-  orderBy,
-  limit,
-  getDocs,
-  serverTimestamp,
-} from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js';
+let initializeApp;
+let getAuth;
+let GoogleAuthProvider;
+let onAuthStateChanged;
+let signInWithPopup;
+let signInWithEmailAndPassword;
+let createUserWithEmailAndPassword;
+let sendEmailVerification;
+let sendPasswordResetEmail;
+let signOut;
+let getFirestore;
+let initializeFirestore;
+let doc;
+let getDoc;
+let getDocFromServer;
+let setDoc;
+let updateDoc;
+let addDoc;
+let collection;
+let query;
+let where;
+let orderBy;
+let limit;
+let getDocs;
+let serverTimestamp;
+let sdkLoaded = false;
+let bootInFlight = false;
+
+async function loadFirebaseSdks() {
+  if (sdkLoaded) return;
+  const [appMod, authMod, fsMod] = await Promise.all([
+    import('https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js'),
+    import('https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js'),
+    import('https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js'),
+  ]);
+  initializeApp = appMod.initializeApp;
+  getAuth = authMod.getAuth;
+  GoogleAuthProvider = authMod.GoogleAuthProvider;
+  onAuthStateChanged = authMod.onAuthStateChanged;
+  signInWithPopup = authMod.signInWithPopup;
+  signInWithEmailAndPassword = authMod.signInWithEmailAndPassword;
+  createUserWithEmailAndPassword = authMod.createUserWithEmailAndPassword;
+  sendEmailVerification = authMod.sendEmailVerification;
+  sendPasswordResetEmail = authMod.sendPasswordResetEmail;
+  signOut = authMod.signOut;
+  getFirestore = fsMod.getFirestore;
+  initializeFirestore = fsMod.initializeFirestore;
+  doc = fsMod.doc;
+  getDoc = fsMod.getDoc;
+  getDocFromServer = fsMod.getDocFromServer;
+  setDoc = fsMod.setDoc;
+  updateDoc = fsMod.updateDoc;
+  addDoc = fsMod.addDoc;
+  collection = fsMod.collection;
+  query = fsMod.query;
+  where = fsMod.where;
+  orderBy = fsMod.orderBy;
+  limit = fsMod.limit;
+  getDocs = fsMod.getDocs;
+  serverTimestamp = fsMod.serverTimestamp;
+  sdkLoaded = true;
+}
 
 const OperationType = {
   CREATE: 'create',
@@ -585,7 +618,17 @@ async function saveRaceRecord({ circuitId, mode, lapMs, position, isRace, livery
 }
 
 async function boot() {
+  if (bootInFlight || (auth && db && !initFailed)) return;
+  bootInFlight = true;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    initFailed = true;
+    authReady = true;
+    bootInFlight = false;
+    emitAuthChanged();
+    return;
+  }
   try {
+    await loadFirebaseSdks();
     const resp = await fetch('/firebase-applet-config.json', { cache: 'no-store' });
     if (!resp.ok) {
       initFailed = true;
@@ -632,13 +675,22 @@ async function boot() {
         emitAuthChanged();
       }
     });
+    initFailed = false;
   } catch (err) {
     console.warn('Firebase init skipped:', err?.message || err);
     initFailed = true;
     authReady = true;
     emitAuthChanged();
+  } finally {
+    bootInFlight = false;
   }
 }
+
+window.addEventListener('online', () => {
+  if (initFailed && !bootInFlight) {
+    boot();
+  }
+});
 
 window.__APEX_FIREBASE__ = {
   isReady: () => authReady,

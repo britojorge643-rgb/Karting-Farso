@@ -11,6 +11,8 @@
   const STORAGE_RECORDS = 'apexPilotRecords';
   const STORAGE_CREATOR_TOKEN = 'apexCreatorToken';
   const STORAGE_CAREER = 'apexWorldTourCareerV1';
+  const STORAGE_PENDING_RECORDS = 'apexPendingRecordsV1';
+  const STORAGE_CUSTOM_TRACKS = 'apexCustomTracksCacheV1';
 
   const CUSTOM_COLOR_SWATCHES = [
     { name: 'Rojo', hex: '#dc2626' },
@@ -1798,17 +1800,121 @@
     document.head.appendChild(style);
   }
 
-  // Records persistence
+  // Records persistence (offline-first with automatic sync queue)
+  function isBrowserOnline() {
+    return typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+  }
+
+  function mergeLocalRecord(prev, body) {
+    const base = prev && typeof prev === 'object' ? { ...prev } : {};
+    const bestByCircuit =
+      base.bestByCircuit && typeof base.bestByCircuit === 'object'
+        ? { ...base.bestByCircuit }
+        : {};
+    const name = String(body.pilotName || base.name || state.pilotName || 'Piloto').trim().slice(0, 24) || 'Piloto';
+    let races = Math.max(0, Number(base.races) || 0);
+    let wins = Math.max(0, Number(base.wins) || 0);
+    let bestLapMs = Number(base.bestLapMs) > 0 ? Math.round(Number(base.bestLapMs)) : null;
+
+    if (body.isRace) {
+      races += 1;
+      if (Number(body.position) === 1) wins += 1;
+    }
+    const lapMs = Number(body.lapMs);
+    if (Number.isFinite(lapMs) && lapMs >= 5000 && lapMs <= 600000) {
+      const rounded = Math.round(lapMs);
+      if (bestLapMs === null || rounded < bestLapMs) bestLapMs = rounded;
+      const cid = String(body.circuitId || 'valencia');
+      const prevC = Number(bestByCircuit[cid]);
+      if (!Number.isFinite(prevC) || prevC <= 0 || rounded < prevC) {
+        bestByCircuit[cid] = rounded;
+      }
+    }
+    return { name, races, wins, bestLapMs, bestByCircuit };
+  }
+
+  function readPendingRecords() {
+    const list = safeReadJson(STORAGE_PENDING_RECORDS, []);
+    return Array.isArray(list) ? list : [];
+  }
+
+  function writePendingRecords(list) {
+    try {
+      const trimmed = Array.isArray(list) ? list.slice(-50) : [];
+      localStorage.setItem(STORAGE_PENDING_RECORDS, JSON.stringify(trimmed));
+    } catch {}
+  }
+
+  function queuePendingRecord(body) {
+    const list = readPendingRecords();
+    list.push({ ...body, queuedAt: Date.now() });
+    writePendingRecords(list);
+  }
+
+  let syncingPendingRecords = false;
+  async function syncPendingRecords() {
+    if (syncingPendingRecords || !isBrowserOnline()) return 0;
+    const queue = readPendingRecords();
+    if (!queue.length) return 0;
+    syncingPendingRecords = true;
+    const remaining = [];
+    let synced = 0;
+    const isVerifiedCloudUser = !!(state.googleUser && state.googleUser.emailVerified !== false);
+    try {
+      for (const item of queue) {
+        try {
+          const res = await fetch('/api/records', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(item),
+          });
+          if (res.ok) {
+            synced += 1;
+            const data = await res.json();
+            if (data.pilot && !isVerifiedCloudUser) {
+              state.records = data.pilot;
+              try { localStorage.setItem(STORAGE_RECORDS, JSON.stringify(data.pilot)); } catch {}
+            }
+          } else if (res.status >= 500 || res.status === 429) {
+            remaining.push(item);
+          }
+        } catch {
+          remaining.push(item);
+        }
+      }
+      writePendingRecords(remaining);
+      if (synced > 0) {
+        updateHomeStats();
+        refreshTopBar();
+      }
+    } finally {
+      syncingPendingRecords = false;
+    }
+    return synced;
+  }
+
   async function loadPilotRecords(name) {
+    // Always hydrate from localStorage first for instant offline display
+    const cached = safeReadJson(STORAGE_RECORDS, null);
+    if (cached && typeof cached === 'object') {
+      state.records = cached;
+      updateHomeStats();
+      refreshTopBar();
+    }
+    if (!isBrowserOnline()) return;
     try {
       const res = await fetch(`/api/records?pilotName=${encodeURIComponent(name)}`);
       if (!res.ok) return;
       const data = await res.json();
+      if (data && data.offline) return;
       if (data.pilot) {
-        state.records = data.pilot;
-        localStorage.setItem(STORAGE_RECORDS, JSON.stringify(data.pilot));
-        updateHomeStats();
-        refreshTopBar();
+        const hasPending = readPendingRecords().length > 0;
+        if (!hasPending) {
+          state.records = data.pilot;
+          try { localStorage.setItem(STORAGE_RECORDS, JSON.stringify(data.pilot)); } catch {}
+          updateHomeStats();
+          refreshTopBar();
+        }
       }
     } catch {}
   }
@@ -1836,27 +1942,44 @@
 
     const isVerifiedCloudUser = !!(state.googleUser && state.googleUser.emailVerified !== false);
 
-    // Always persist to server JSON + localStorage for instant guest & leaderboard support
-    try {
-      const res = await fetch('/api/records', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.pilot && !isVerifiedCloudUser) {
-          state.records = data.pilot;
-          localStorage.setItem(STORAGE_RECORDS, JSON.stringify(data.pilot));
-          updateHomeStats();
-          refreshTopBar();
-        }
-      }
-    } catch {}
+    // Always update local records immediately so progress works offline
+    if (!isVerifiedCloudUser) {
+      const mergedLocal = mergeLocalRecord(state.records || safeReadJson(STORAGE_RECORDS, null), body);
+      state.records = mergedLocal;
+      try { localStorage.setItem(STORAGE_RECORDS, JSON.stringify(mergedLocal)); } catch {}
+      updateHomeStats();
+      refreshTopBar();
+    }
 
-    // If signed in with a verified cloud account, permanently persist to Firestore
+    // Persist to server JSON when online, or queue for sync when offline
+    if (!isBrowserOnline()) {
+      queuePendingRecord(body);
+    } else {
+      try {
+        const res = await fetch('/api/records', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.pilot && !isVerifiedCloudUser) {
+            state.records = data.pilot;
+            try { localStorage.setItem(STORAGE_RECORDS, JSON.stringify(data.pilot)); } catch {}
+            updateHomeStats();
+            refreshTopBar();
+          }
+        } else if (res.status >= 500 || res.status === 429) {
+          queuePendingRecord(body);
+        }
+      } catch {
+        queuePendingRecord(body);
+      }
+    }
+
+    // If signed in with a verified cloud account and online, permanently persist to Firestore
     const fb = window.__APEX_FIREBASE__;
-    if (fb && fb.getUser && fb.getUser()) {
+    if (isBrowserOnline() && fb && fb.getUser && fb.getUser()) {
       try {
         const mode = eng?.settings?.mode === 'timeTrial' || !body.isRace ? 'practice' : 'race';
         const cloudPilot = await fb.saveRaceRecord({
@@ -1907,12 +2030,21 @@
   async function loadCustomTracks() {
     if (window.__APEX_CUSTOM_TRACKS_SEED__ && Array.isArray(window.__APEX_CUSTOM_TRACKS_SEED__)) {
       applyCustomTracks(window.__APEX_CUSTOM_TRACKS_SEED__);
+    } else {
+      const cachedTracks = safeReadJson(STORAGE_CUSTOM_TRACKS, null);
+      if (Array.isArray(cachedTracks) && cachedTracks.length > 0) {
+        applyCustomTracks(cachedTracks);
+      }
     }
+    if (!isBrowserOnline()) return;
     try {
       const res = await fetch('/api/tracks', { cache: 'no-store' });
       if (!res.ok) return;
       const data = await res.json();
-      applyCustomTracks(data.tracks || []);
+      if (data && data.offline) return;
+      const tracks = Array.isArray(data.tracks) ? data.tracks : [];
+      try { localStorage.setItem(STORAGE_CUSTOM_TRACKS, JSON.stringify(tracks)); } catch {}
+      applyCustomTracks(tracks);
     } catch {}
   }
 
@@ -5522,6 +5654,10 @@
   }
 
   function sendLegacyWs(payload, opts = {}) {
+    if (!isBrowserOnline()) {
+      setOnlineError('Sin conexión a internet. El modo online y el chat de voz requieren conexión; puedes jugar carreras IA, contrarreloj y modo historia offline.', true);
+      return;
+    }
     const { expectReply = false, timeoutMsg = 'El servidor no respondió a tiempo. Inténtalo de nuevo.' } = opts;
     try {
       const ws = ensureWs();
@@ -5569,6 +5705,14 @@
   }
 
   async function fetchOnlineRoomsList() {
+    if (!isBrowserOnline()) {
+      state.onlineRoomsList = [];
+      state.onlineStatus = 'offline';
+      if (state.openModal === 'online' && !state.onlineRoom) {
+        renderOnlineModal(getModalBackdrop());
+      }
+      return;
+    }
     try {
       const res = await fetch('/api/online/rooms', { cache: 'no-store' });
       if (res.ok) {
@@ -10729,8 +10873,10 @@
     buildOnlineMicButton();
     installStoryTabInterceptor();
     startPhaseLoop();
+    setupConnectivityIndicator();
     loadPilotRecords(state.pilotName);
     loadCustomTracks();
+    syncPendingRecords();
     setupPwaInstall();
     setupProGraphics();
     // Wait briefly for React engine mount so custom tracks register inside s2/e2
@@ -10743,6 +10889,85 @@
         clearInterval(retryTracks);
       }
     }, 250);
+  }
+
+  function setupConnectivityIndicator() {
+    let badge = document.getElementById('apex-net-status');
+    if (!badge) {
+      badge = document.createElement('div');
+      badge.id = 'apex-net-status';
+      badge.style.cssText = [
+        'position:fixed',
+        'left:12px',
+        'bottom:12px',
+        'z-index:9999',
+        'display:none',
+        'align-items:center',
+        'gap:7px',
+        'padding:6px 11px',
+        'border-radius:999px',
+        'font-family:"Plus Jakarta Sans",system-ui,sans-serif',
+        'font-size:11px',
+        'font-weight:700',
+        'letter-spacing:0.01em',
+        'pointer-events:none',
+        'box-shadow:0 8px 20px rgba(0,0,0,0.45)',
+        'border:1px solid rgba(251,191,36,0.45)',
+        'background:rgba(15,23,42,0.92)',
+        'color:#fde68a',
+        'transition:opacity 0.25s ease',
+      ].join(';');
+      document.body.appendChild(badge);
+    }
+
+    let hideTimer = null;
+    const render = (online, message) => {
+      if (hideTimer) {
+        clearTimeout(hideTimer);
+        hideTimer = null;
+      }
+      if (!online) {
+        badge.style.display = 'inline-flex';
+        badge.style.borderColor = 'rgba(251,191,36,0.5)';
+        badge.style.color = '#fde68a';
+        badge.innerHTML = '<span style="width:7px;height:7px;border-radius:999px;background:#fbbf24;display:inline-block"></span>Sin conexión · Modo local activo';
+      } else if (message) {
+        badge.style.display = 'inline-flex';
+        badge.style.borderColor = 'rgba(52,211,153,0.5)';
+        badge.style.color = '#a7f3d0';
+        badge.textContent = '';
+        const dot = document.createElement('span');
+        dot.style.cssText = 'width:7px;height:7px;border-radius:999px;background:#34d399;display:inline-block';
+        const txt = document.createElement('span');
+        txt.textContent = message;
+        badge.appendChild(dot);
+        badge.appendChild(txt);
+        hideTimer = setTimeout(() => {
+          badge.style.display = 'none';
+        }, 2800);
+      } else {
+        badge.style.display = 'none';
+      }
+    };
+
+    if (!isBrowserOnline()) {
+      render(false);
+    }
+
+    window.addEventListener('offline', () => {
+      render(false);
+    });
+
+    window.addEventListener('online', async () => {
+      const pending = readPendingRecords().length;
+      render(true, pending > 0 ? 'Conexión restaurada · Sincronizando récords...' : 'Conexión restaurada');
+      const synced = await syncPendingRecords();
+      await loadCustomTracks();
+      await loadPilotRecords(state.pilotName);
+      if (synced > 0) {
+        render(true, `${synced} récord(s) sincronizado(s)`);
+      }
+    });
   }
 
   function setupPwaInstall() {
