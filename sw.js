@@ -1,12 +1,13 @@
 // Apex Karting PWA Service Worker — Offline-First & Online-Live Hybrid
 // - App shell, scripts, icons, images, audio & CDN libraries (Three.js, Fonts, Firebase SDK)
 //   are cached so the game loads and plays smoothly both WITH and WITHOUT internet.
-// - Live mutations, WebSockets, voice chat, and Firebase Auth/Firestore traffic always bypass cache.
+// - Live mutations, WebSockets, Range audio streams, voice chat, and Firebase Auth/Firestore
+//   traffic always bypass cache.
 
-const STATIC_CACHE = 'apex-karting-static-v2';
-const ASSETS_CACHE = 'apex-karting-assets-v2';
-const CDN_CACHE = 'apex-karting-cdn-v2';
-const API_CACHE = 'apex-karting-api-v2';
+const STATIC_CACHE = 'apex-karting-static-v3';
+const ASSETS_CACHE = 'apex-karting-assets-v3';
+const CDN_CACHE = 'apex-karting-cdn-v3';
+const API_CACHE = 'apex-karting-api-v3';
 const VALID_CACHES = new Set([STATIC_CACHE, ASSETS_CACHE, CDN_CACHE, API_CACHE]);
 
 const CORE_ASSETS = [
@@ -79,11 +80,31 @@ function isHardBypassPath(pathname) {
   );
 }
 
+function isCacheableResponse(res, allowOpaque = false) {
+  if (!res) return false;
+  if (allowOpaque && res.type === 'opaque') return true;
+  // Strictly avoid caching 206 Partial Content (Range requests) or error responses
+  return res.status === 200;
+}
+
+function fetchWithTimeout(request, timeoutMs) {
+  if (!timeoutMs || typeof AbortController === 'undefined') {
+    return fetch(request);
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => {
+    try {
+      ctrl.abort();
+    } catch (_err) {}
+  }, timeoutMs);
+  return fetch(request, { signal: ctrl.signal }).finally(() => clearTimeout(timer));
+}
+
 async function cacheUrlBestEffort(cache, url) {
   try {
     const req = new Request(url, { mode: 'cors', credentials: 'omit' });
-    const res = await fetch(req);
-    if (res && (res.ok || res.type === 'opaque')) {
+    const res = await fetchWithTimeout(req, 6000);
+    if (isCacheableResponse(res, true)) {
       await cache.put(url, res);
     }
   } catch (_err) {
@@ -99,8 +120,8 @@ self.addEventListener('install', (event) => {
         await Promise.allSettled(
           CORE_ASSETS.map(async (assetUrl) => {
             try {
-              const res = await fetch(new Request(assetUrl, { cache: 'reload' }));
-              if (res && res.ok) {
+              const res = await fetchWithTimeout(new Request(assetUrl, { cache: 'reload' }), 6000);
+              if (isCacheableResponse(res)) {
                 await staticCache.put(assetUrl, res);
               }
             } catch (_err) {
@@ -141,8 +162,8 @@ self.addEventListener('message', (event) => {
 async function networkFirst(request, cacheName, options = {}) {
   const cache = await caches.open(cacheName);
   try {
-    const res = await fetch(request);
-    if (res && res.ok) {
+    const res = await fetchWithTimeout(request, options.timeoutMs || 4500);
+    if (isCacheableResponse(res)) {
       try {
         await cache.put(request, res.clone());
       } catch (_err) {}
@@ -162,7 +183,7 @@ async function cacheFirst(request, cacheName) {
   if (cached) return cached;
   try {
     const res = await fetch(request);
-    if (res && (res.ok || res.type === 'opaque')) {
+    if (isCacheableResponse(res, true)) {
       try {
         await cache.put(request, res.clone());
       } catch (_err) {}
@@ -178,7 +199,7 @@ async function staleWhileRevalidate(request, cacheName) {
   const cached = await cache.match(request);
   const fetchPromise = fetch(request)
     .then((res) => {
-      if (res && res.ok) {
+      if (isCacheableResponse(res)) {
         try {
           cache.put(request, res.clone());
         } catch (_err) {}
@@ -198,6 +219,9 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
 
+  // Never intercept Range requests (e.g. MP3 audio streaming returns 206 Partial Content)
+  if (request.headers.has('range')) return;
+
   let url;
   try {
     url = new URL(request.url);
@@ -205,7 +229,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Only handle http/https requests
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
 
   // Cross-origin traffic
@@ -217,13 +240,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Bypass SW, WebSockets, and non-cacheable API routes
   if (isHardBypassPath(url.pathname)) return;
 
-  // Read-only API endpoints (/api/tracks, /api/records): NetworkFirst with offline cache fallback
   if (isReadCacheableApi(url.pathname)) {
     event.respondWith(
       networkFirst(request, API_CACHE, {
+        timeoutMs: 3500,
         fallback: () =>
           new Response(
             JSON.stringify(
@@ -241,10 +263,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // HTML navigations: NetworkFirst, falling back to cached shell so offline launches work
   if (request.mode === 'navigate') {
     event.respondWith(
       networkFirst(request, STATIC_CACHE, {
+        timeoutMs: 4500,
         ignoreSearch: true,
         fallback: async () => {
           const cache = await caches.open(STATIC_CACHE);
@@ -265,18 +287,15 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Firebase applet config: NetworkFirst with cached fallback
   if (url.pathname === '/firebase-applet-config.json') {
-    event.respondWith(networkFirst(request, STATIC_CACHE));
+    event.respondWith(networkFirst(request, STATIC_CACHE, { timeoutMs: 3000 }));
     return;
   }
 
-  // Heavy media assets (/assets/* including menu music and textures): CacheFirst
   if (url.pathname.startsWith('/assets/')) {
     event.respondWith(cacheFirst(request, ASSETS_CACHE));
     return;
   }
 
-  // Same-origin app shell JS, icons, manifest, background: StaleWhileRevalidate
   event.respondWith(staleWhileRevalidate(request, STATIC_CACHE));
 });

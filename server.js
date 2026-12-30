@@ -38,10 +38,14 @@ function readJson(filePath, fallback) {
 }
 
 function writeJson(filePath, data) {
+  const tmpPath = `${filePath}.${process.pid}.tmp`;
   try {
     ensureDataDir();
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
+    const payload = JSON.stringify(data, null, 2);
+    fs.writeFileSync(tmpPath, payload, 'utf8');
+    fs.renameSync(tmpPath, filePath);
   } catch (err) {
+    try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
     console.warn('Could not persist file:', filePath, err.message);
   }
 }
@@ -298,14 +302,34 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
 });
 
+const loginAttempts = new Map();
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILS = 10;
+
+function getClientIp(req) {
+  return String(req.ip || req.socket?.remoteAddress || 'unknown').slice(0, 64);
+}
+
 app.post('/api/creator/login', (req, res) => {
+  const ip = getClientIp(req);
+  const now = Date.now();
+  const bucket = loginAttempts.get(ip);
+  if (bucket && now - bucket.firstAt < LOGIN_WINDOW_MS && bucket.count >= LOGIN_MAX_FAILS) {
+    return res.status(429).json({ error: 'Demasiados intentos. Espera unos minutos e inténtalo de nuevo.' });
+  }
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   if (email !== CREATOR_EMAIL || !verifyCreatorPassword(password)) {
+    if (!bucket || now - bucket.firstAt >= LOGIN_WINDOW_MS) {
+      loginAttempts.set(ip, { count: 1, firstAt: now });
+    } else {
+      bucket.count += 1;
+    }
     return res.status(401).json({ error: 'Correo o contraseña de creador incorrectos.' });
   }
+  loginAttempts.delete(ip);
   const token = crypto.randomBytes(32).toString('hex');
-  creatorSessions.set(token, { email, expiresAt: Date.now() + SESSION_TTL_MS });
+  creatorSessions.set(token, { email, expiresAt: now + SESSION_TTL_MS });
   const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
   res.setHeader(
     'Set-Cookie',
@@ -317,7 +341,11 @@ app.post('/api/creator/login', (req, res) => {
 app.post('/api/creator/logout', (req, res) => {
   const session = getCreatorSession(req);
   if (session) creatorSessions.delete(session.token);
-  res.setHeader('Set-Cookie', 'apex_creator_token=; Path=/; HttpOnly; Max-Age=0');
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  res.setHeader(
+    'Set-Cookie',
+    `apex_creator_token=; Path=/; HttpOnly; SameSite=${isHttps ? 'None; Secure' : 'Lax'}; Max-Age=0`
+  );
   return res.json({ ok: true });
 });
 
@@ -1205,6 +1233,69 @@ app.use((req, res) => {
   }
   return res.status(404).send('Not found');
 });
+
+// Track WebSocket liveness for both endpoints so zombie mobile connections are reaped cleanly
+function attachWsHeartbeat(wsServer) {
+  wsServer.on('connection', (ws) => {
+    ws.isAlive = true;
+    ws.on('pong', () => {
+      ws.isAlive = true;
+    });
+  });
+}
+attachWsHeartbeat(wss);
+attachWsHeartbeat(wssLegacy);
+
+const maintenanceTimer = setInterval(() => {
+  const now = Date.now();
+  // Sweep dead WebSockets
+  for (const wsServer of [wss, wssLegacy]) {
+    for (const ws of wsServer.clients) {
+      if (ws.isAlive === false) {
+        try { ws.terminate(); } catch {}
+        continue;
+      }
+      ws.isAlive = false;
+      try { ws.ping(); } catch {}
+    }
+  }
+  // Sweep expired creator sessions
+  for (const [token, session] of creatorSessions.entries()) {
+    if (!session || now > session.expiresAt) {
+      creatorSessions.delete(token);
+    }
+  }
+  // Sweep stale login throttle buckets
+  for (const [ip, bucket] of loginAttempts.entries()) {
+    if (!bucket || now - bucket.firstAt >= LOGIN_WINDOW_MS) {
+      loginAttempts.delete(ip);
+    }
+  }
+}, 30000);
+if (typeof maintenanceTimer.unref === 'function') {
+  maintenanceTimer.unref();
+}
+
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled promise rejection:', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception:', err);
+});
+
+function gracefulShutdown(signal) {
+  console.log(`Received ${signal}, shutting down gracefully...`);
+  clearInterval(maintenanceTimer);
+  for (const wsServer of [wss, wssLegacy]) {
+    for (const ws of wsServer.clients) {
+      try { ws.close(1001, 'Server shutting down'); } catch {}
+    }
+  }
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 3000).unref();
+}
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
 server.listen(PORT, HOST, () => {
   console.log(`Server running at http://${HOST}:${PORT}`);

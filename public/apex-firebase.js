@@ -171,11 +171,14 @@ function emitAuthChanged() {
 
 async function testConnection() {
   if (!db) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      if (typeof navigator !== 'undefined' && navigator.onLine !== false) {
+        console.warn('Firebase connection check reported offline state.');
+      }
     }
   }
 }
@@ -185,7 +188,8 @@ function isTransientOfflineError(error) {
   const msg = error instanceof Error ? error.message : String(error || '');
   return (
     code === 'unavailable' ||
-    /the client is offline|could not reach cloud firestore|network error/i.test(msg)
+    code === 'deadline-exceeded' ||
+    /the client is offline|could not reach cloud firestore|network error|failed to fetch/i.test(msg)
   );
 }
 
@@ -227,6 +231,7 @@ async function ensureUserProfile(user, localSeed) {
     try {
       await setDoc(ref, newDoc);
     } catch (error) {
+      if (isTransientOfflineError(error)) return null;
       handleFirestoreError(error, OperationType.CREATE, userPath);
     }
     return {
@@ -411,7 +416,14 @@ async function syncSignedInUser(user, localSeed) {
   emitAuthChanged();
 }
 
+async function ensureAuthReady() {
+  if (!auth && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+    await boot();
+  }
+}
+
 async function signInWithGoogle(localSeed) {
+  await ensureAuthReady();
   if (!auth || !googleProvider) {
     throw new Error('Firebase no está disponible en este momento.');
   }
@@ -424,6 +436,7 @@ async function signInWithGoogle(localSeed) {
 }
 
 async function signInWithEmail(email, password, localSeed) {
+  await ensureAuthReady();
   if (!auth) {
     throw new Error('Firebase no está disponible en este momento.');
   }
@@ -436,6 +449,7 @@ async function signInWithEmail(email, password, localSeed) {
 }
 
 async function createAccountWithEmail(email, password, localSeed) {
+  await ensureAuthReady();
   if (!auth) {
     throw new Error('Firebase no está disponible en este momento.');
   }
@@ -461,6 +475,7 @@ async function resendVerificationEmail() {
 }
 
 async function sendPasswordReset(email) {
+  await ensureAuthReady();
   if (!auth) {
     throw new Error('Firebase no está disponible en este momento.');
   }
@@ -533,6 +548,7 @@ async function saveRaceRecord({ circuitId, mode, lapMs, position, isRace, livery
       profileData.wins = nextWins;
       profileData.bestLapMs = nextBest;
     } catch (error) {
+      if (isTransientOfflineError(error)) return null;
       handleFirestoreError(error, OperationType.UPDATE, userPath);
     }
   }
@@ -617,9 +633,12 @@ async function saveRaceRecord({ circuitId, mode, lapMs, position, isRace, livery
   };
 }
 
+let activeBootPromise = null;
 async function boot() {
-  if (bootInFlight || (auth && db && !initFailed)) return;
+  if (activeBootPromise) return activeBootPromise;
+  if (auth && db && !initFailed) return;
   bootInFlight = true;
+  activeBootPromise = (async () => {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     initFailed = true;
     authReady = true;
@@ -683,7 +702,10 @@ async function boot() {
     emitAuthChanged();
   } finally {
     bootInFlight = false;
+    activeBootPromise = null;
   }
+  })();
+  return activeBootPromise;
 }
 
 window.addEventListener('online', () => {

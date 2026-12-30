@@ -44,13 +44,31 @@
     return fallback;
   }
 
+  function safeGetStorage(key, fallback = '') {
+    try {
+      const v = localStorage.getItem(key);
+      return v === null || v === undefined ? fallback : v;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function safeSetStorage(key, val) {
+    try {
+      localStorage.setItem(key, String(val));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function readSavedInitialStyle() {
     const reactProf = safeReadJson(STORAGE_PROFILE_REACT, null);
     const rs = reactProf?.customStyle || {};
-    const kartColor = normalizeHexColor(localStorage.getItem(STORAGE_KART_COLOR) || rs.primary, '#dc2626');
-    const suitColor = normalizeHexColor(localStorage.getItem(STORAGE_SUIT_COLOR) || rs.secondary, '#2563eb');
-    const helmetColor = normalizeHexColor(localStorage.getItem(STORAGE_HELMET_COLOR) || rs.accent, '#f8fafc');
-    const kartNumber = normalizeKartNumber(localStorage.getItem(STORAGE_KART_NUM) || rs.number, 7);
+    const kartColor = normalizeHexColor(safeGetStorage(STORAGE_KART_COLOR) || rs.primary, '#dc2626');
+    const suitColor = normalizeHexColor(safeGetStorage(STORAGE_SUIT_COLOR) || rs.secondary, '#2563eb');
+    const helmetColor = normalizeHexColor(safeGetStorage(STORAGE_HELMET_COLOR) || rs.accent, '#f8fafc');
+    const kartNumber = normalizeKartNumber(safeGetStorage(STORAGE_KART_NUM) || rs.number, 7);
     return { kartColor, suitColor, helmetColor, kartNumber };
   }
 
@@ -58,12 +76,12 @@
   let isSyncingCustomFromEngine = false;
 
   const state = {
-    pilotName: (localStorage.getItem(STORAGE_PILOT) || '').trim() || 'Piloto',
+    pilotName: safeGetStorage(STORAGE_PILOT).trim() || 'Piloto',
     kartNumber: _initStyle.kartNumber,
     kartColor: _initStyle.kartColor,
     suitColor: _initStyle.suitColor,
     helmetColor: _initStyle.helmetColor,
-    controlMode: localStorage.getItem(STORAGE_CTRL) || 'arrows', // 'arrows' | 'wheel' | 'tilt'
+    controlMode: safeGetStorage(STORAGE_CTRL) || 'arrows', // 'arrows' | 'wheel' | 'tilt'
     records: safeReadJson(STORAGE_RECORDS, { name: 'Piloto', races: 0, wins: 0, bestLapMs: null, bestByCircuit: {} }),
     career: null,
     activeCareerSession: null,
@@ -1994,13 +2012,25 @@
         });
         if (cloudPilot) {
           state.records = cloudPilot;
-          localStorage.setItem(STORAGE_RECORDS, JSON.stringify(cloudPilot));
+          safeSetStorage(STORAGE_RECORDS, JSON.stringify(cloudPilot));
+          updateHomeStats();
+          refreshTopBar();
+        } else {
+          // Transient offline/unavailable Firestore save: keep local state updated
+          const fallbackLocal = mergeLocalRecord(state.records || safeReadJson(STORAGE_RECORDS, null), body);
+          state.records = fallbackLocal;
+          safeSetStorage(STORAGE_RECORDS, JSON.stringify(fallbackLocal));
           updateHomeStats();
           refreshTopBar();
         }
       } catch (err) {
         console.warn('No se pudo guardar en Firestore:', err?.message || err);
-        showToast('Error al sincronizar el récord en la nube.');
+        const fallbackLocal = mergeLocalRecord(state.records || safeReadJson(STORAGE_RECORDS, null), body);
+        state.records = fallbackLocal;
+        safeSetStorage(STORAGE_RECORDS, JSON.stringify(fallbackLocal));
+        updateHomeStats();
+        refreshTopBar();
+        showToast('Récord guardado localmente. Se sincronizará cuando haya conexión.');
       }
     }
   };
