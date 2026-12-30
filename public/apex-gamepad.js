@@ -2,13 +2,20 @@
   'use strict';
 
   const STORAGE_BINDINGS = 'apex_gamepad_bindings_v1';
+  const STORAGE_TOUCH_VIS = 'apex_touch_controls_mode_v1';
   const CAMERA_MODES = ['chase', 'helmet', 'nose', 'tv'];
+  const TOUCH_VIS_OPTIONS = [
+    { value: 'auto', label: 'Automático' },
+    { value: 'show', label: 'Siempre visibles' },
+    { value: 'hide', label: 'Siempre ocultos' },
+  ];
 
   const DEFAULT_BINDINGS = {
     throttle: { kind: 'button', index: 7 },
     brake: { kind: 'button', index: 6 },
     tuck: { kind: 'button', index: 0 },
     hand: { kind: 'button', index: 3 },
+    horn: { kind: 'button', index: 10 },
     lookBack: { kind: 'button', index: 1 },
     camera: { kind: 'button', index: 2 },
     pause: { kind: 'button', index: 9 },
@@ -19,6 +26,7 @@
     { key: 'brake', label: 'Frenar / Reversa', hint: 'Gatillo o botón' },
     { key: 'tuck', label: 'Agacharse', hint: 'Mantener' },
     { key: 'hand', label: 'Levantar mano', hint: 'Mantener' },
+    { key: 'horn', label: 'Bocina', hint: 'Mantener (L3)' },
     { key: 'lookBack', label: 'Mirar atrás', hint: 'Mantener' },
     { key: 'camera', label: 'Cambiar cámara', hint: 'Toque' },
     { key: 'pause', label: 'Pausa', hint: 'Toque' },
@@ -61,7 +69,23 @@
     } catch {}
   }
 
+  function loadTouchControlsMode() {
+    try {
+      const v = localStorage.getItem(STORAGE_TOUCH_VIS);
+      if (v === 'auto' || v === 'show' || v === 'hide') return v;
+    } catch {}
+    return 'auto';
+  }
+
+  function saveTouchControlsMode(mode) {
+    try {
+      localStorage.setItem(STORAGE_TOUCH_VIS, mode);
+    } catch {}
+  }
+
   let bindings = loadBindings();
+  let touchControlsMode = loadTouchControlsMode(); // 'auto' | 'show' | 'hide'
+  let inputMode = 'touch'; // 'touch' | 'gamepad' (last input used wins)
   let activePadIndex = null;
   let activeBrand = 'generic'; // 'ps' | 'xbox' | 'generic'
   let activePadName = '';
@@ -73,8 +97,195 @@
   let mapCanvasRaf = 0;
   let lastLapSeen = -1;
   let lastPhaseSeen = '';
-  let prevEdge = { camera: false, pause: false, map: false };
+  let prevEdge = { camera: false, pause: false, map: false, horn: false };
   let toastTimer = null;
+  let lastHintsKey = '';
+  let lastClassState = { hidden: null, gpActive: null, gpMenu: null };
+
+  // Web Audio dual-tone kart horn synthesizer (L3)
+  let hornCtx = null;
+  let hornNodes = null;
+  let hornActive = false;
+  let hornStopTimer = null;
+  let hornOneShotTimer = null;
+
+  function ensureHornContext() {
+    try {
+      if (!hornCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        hornCtx = new AC();
+      }
+      if (hornCtx.state === 'suspended') {
+        hornCtx.resume?.().catch?.(() => {});
+      }
+      return hornCtx;
+    } catch {
+      return null;
+    }
+  }
+
+  function startHorn() {
+    if (hornActive) return;
+    const ctx = ensureHornContext();
+    if (!ctx) return;
+    try {
+      clearTimeout(hornStopTimer);
+      if (hornNodes) {
+        try {
+          hornNodes.osc1.stop();
+          hornNodes.osc2.stop();
+        } catch {}
+        hornNodes = null;
+      }
+      const now = ctx.currentTime;
+      const gain = ctx.createGain();
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1950, now);
+      filter.Q.setValueAtTime(1.4, now);
+
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      osc1.type = 'sawtooth';
+      osc2.type = 'triangle';
+      // Classic bright dual-tone racing kart / scooter horn interval (~major third)
+      osc1.frequency.setValueAtTime(415, now);
+      osc2.frequency.setValueAtTime(523.25, now);
+      osc1.detune.setValueAtTime(-4, now);
+      osc2.detune.setValueAtTime(5, now);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.16, now + 0.018);
+
+      osc1.connect(filter);
+      osc2.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc1.start(now);
+      osc2.start(now);
+
+      hornNodes = { osc1, osc2, filter, gain };
+      hornActive = true;
+    } catch {
+      hornActive = false;
+      hornNodes = null;
+    }
+  }
+
+  function stopHorn() {
+    clearTimeout(hornOneShotTimer);
+    if (!hornActive && !hornNodes) return;
+    hornActive = false;
+    const nodes = hornNodes;
+    const ctx = hornCtx;
+    if (!nodes || !ctx) {
+      hornNodes = null;
+      return;
+    }
+    try {
+      const now = ctx.currentTime;
+      nodes.gain.gain.cancelScheduledValues(now);
+      nodes.gain.gain.setValueAtTime(Math.max(0.0001, nodes.gain.gain.value || 0.08), now);
+      nodes.gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+      clearTimeout(hornStopTimer);
+      hornStopTimer = setTimeout(() => {
+        try {
+          nodes.osc1.stop();
+          nodes.osc2.stop();
+          nodes.osc1.disconnect();
+          nodes.osc2.disconnect();
+          nodes.filter.disconnect();
+          nodes.gain.disconnect();
+        } catch {}
+        if (hornNodes === nodes) hornNodes = null;
+      }, 75);
+    } catch {
+      hornNodes = null;
+    }
+  }
+
+  function playHorn(durationMs = 260) {
+    startHorn();
+    clearTimeout(hornOneShotTimer);
+    hornOneShotTimer = setTimeout(() => stopHorn(), Math.max(80, Math.min(2000, Number(durationMs) || 260)));
+  }
+
+  function shouldHideTouchControls() {
+    if (touchControlsMode === 'hide') return true;
+    if (touchControlsMode === 'show') return false;
+    return activePadIndex !== null && inputMode === 'gamepad';
+  }
+
+  function releaseTouchPressedStates() {
+    const eng = window.__APEX_ENGINE__;
+    if (eng?.touchControls && !eng.touchControls._gpOwned) {
+      eng.touchControls.left = false;
+      eng.touchControls.right = false;
+      eng.touchControls.throttle = false;
+      eng.touchControls.brake = false;
+      eng.touchControls.steerAnalog = 0;
+    }
+    document.querySelectorAll('#apex-drive-hud .pressed').forEach((el) => el.classList.remove('pressed'));
+  }
+
+  function syncInputModeClasses() {
+    if (!document.body) return;
+    const gpActive = activePadIndex !== null && inputMode === 'gamepad';
+    const hidden = shouldHideTouchControls();
+    const gpMenu = gpActive && !isDrivingNow();
+
+    if (lastClassState.hidden !== hidden) {
+      document.body.classList.toggle('apex-touch-hidden', hidden);
+      if (hidden) releaseTouchPressedStates();
+      lastClassState.hidden = hidden;
+    }
+    if (lastClassState.gpActive !== gpActive) {
+      document.body.classList.toggle('apex-gp-active', gpActive);
+      lastClassState.gpActive = gpActive;
+    }
+    if (lastClassState.gpMenu !== gpMenu) {
+      document.body.classList.toggle('apex-gp-menu', gpMenu);
+      lastClassState.gpMenu = gpMenu;
+    }
+  }
+
+  function setInputMode(mode) {
+    const next = mode === 'gamepad' ? 'gamepad' : 'touch';
+    if (inputMode !== next) {
+      inputMode = next;
+    }
+    syncInputModeClasses();
+    updateHintsBar(isDrivingNow());
+  }
+
+  function setTouchControlsMode(mode) {
+    if (mode !== 'auto' && mode !== 'show' && mode !== 'hide') return;
+    touchControlsMode = mode;
+    saveTouchControlsMode(mode);
+    syncInputModeClasses();
+    updateHintsBar(isDrivingNow());
+    window.__APEX_UI_SFX__?.playTick?.();
+    renderRemapSection();
+  }
+
+  function hasGamepadActivity(gp) {
+    if (!gp) return false;
+    if (gp.buttons) {
+      for (let i = 0; i < gp.buttons.length; i++) {
+        const b = gp.buttons[i];
+        if (b && (b.pressed || Number(b.value) > 0.35)) return true;
+      }
+    }
+    if (gp.axes) {
+      const len = Math.min(4, gp.axes.length);
+      for (let i = 0; i < len; i++) {
+        if (Math.abs(Number(gp.axes[i]) || 0) > 0.28) return true;
+      }
+    }
+    return false;
+  }
 
   function detectBrand(id) {
     const s = String(id || '').toLowerCase();
@@ -167,30 +378,108 @@
         border-color: rgba(148, 163, 184, 0.5);
         color: #e2e8f0;
       }
+      /* Smooth fade-out/fade-in of all on-screen touch controls */
+      body.apex-touch-hidden #apex-drive-hud,
+      body.apex-touch-hidden #apex-drive-hud.visible,
+      body.apex-touch-hidden .touch-controls-bar {
+        opacity: 0 !important;
+        visibility: hidden !important;
+        pointer-events: none !important;
+        transform: translateY(14px) !important;
+        transition: opacity 0.28s ease, transform 0.28s ease, visibility 0.28s ease !important;
+      }
+      body.apex-touch-hidden #apex-drive-hud .apex-ctrl-left,
+      body.apex-touch-hidden #apex-drive-hud .apex-ctrl-right,
+      body.apex-touch-hidden #apex-drive-hud button,
+      body.apex-touch-hidden #apex-drive-hud svg,
+      body.apex-touch-hidden .touch-controls-bar button {
+        pointer-events: none !important;
+      }
+      body.apex-touch-hidden #apex-online-mic-btn,
+      body.apex-touch-hidden #apex-online-mic-btn.visible {
+        opacity: 0 !important;
+        visibility: hidden !important;
+        pointer-events: none !important;
+        transform: translateY(-50%) scale(0.9) !important;
+        transition: opacity 0.26s ease, transform 0.26s ease, visibility 0.26s ease !important;
+      }
+      /* Ensure touch controls also stay hidden in menu when gamepad is active */
+      body.apex-gp-menu #apex-drive-hud,
+      body.apex-gp-menu .touch-controls-bar,
+      body.apex-gp-menu #apex-online-mic-btn {
+        opacity: 0 !important;
+        visibility: hidden !important;
+        pointer-events: none !important;
+      }
+
       #apex-gp-hints {
         position: fixed;
-        bottom: 10px;
+        bottom: max(10px, env(safe-area-inset-bottom));
         left: 50%;
-        transform: translateX(-50%);
-        z-index: 18;
-        display: none;
+        transform: translateX(-50%) translateY(8px);
+        z-index: 9450;
+        display: flex;
         align-items: center;
         flex-wrap: wrap;
         justify-content: center;
-        gap: 8px;
-        padding: 5px 12px;
+        gap: 10px;
+        padding: 6px 14px;
         border-radius: 999px;
-        background: rgba(9, 13, 21, 0.78);
-        border: 1px solid rgba(255, 255, 255, 0.16);
-        backdrop-filter: blur(6px);
+        background: rgba(9, 13, 21, 0.86);
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        backdrop-filter: blur(8px);
         color: #e2e8f0;
         font-family: "Plus Jakarta Sans", system-ui, sans-serif;
-        font-size: 11px;
+        font-size: 11.5px;
         font-weight: 600;
         pointer-events: none;
         max-width: calc(100vw - 20px);
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+        opacity: 0;
+        visibility: hidden;
+        transition: opacity 0.22s ease, transform 0.22s ease, visibility 0.22s ease;
       }
-      #apex-gp-hints.visible { display: flex; }
+      #apex-gp-hints.visible {
+        opacity: 1;
+        visibility: visible;
+        transform: translateX(-50%) translateY(0);
+      }
+      body.apex-gp-menu #apex-gp-hints {
+        z-index: 100020;
+        font-size: 12px;
+        padding: 7px 16px;
+        gap: 14px;
+        border-color: rgba(250, 204, 21, 0.32);
+      }
+      .apex-gp-seg {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 5px;
+        margin-top: 7px;
+      }
+      .apex-gp-seg-btn {
+        background: #141a26;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        color: #cbd5e1;
+        border-radius: 9px;
+        padding: 7px 6px;
+        font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+        text-align: center;
+        transition: all 0.15s ease;
+      }
+      .apex-gp-seg-btn:hover {
+        border-color: rgba(250, 204, 21, 0.4);
+        color: #fff;
+      }
+      .apex-gp-seg-btn.active {
+        background: rgba(250, 204, 21, 0.18);
+        border-color: #facc15;
+        color: #fef08a;
+        box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.25) inset;
+      }
       .apex-gp-pill {
         display: inline-flex;
         align-items: center;
@@ -346,7 +635,7 @@
     return '';
   }
 
-  function updateHintsBar(visible) {
+  function updateHintsBar(driving) {
     injectStyles();
     let bar = document.getElementById('apex-gp-hints');
     if (!bar) {
@@ -354,28 +643,42 @@
       bar.id = 'apex-gp-hints';
       document.body.appendChild(bar);
     }
-    if (!visible || activePadIndex === null) {
+    const show = activePadIndex !== null && inputMode === 'gamepad' && !capturingAction;
+    if (!show) {
       bar.classList.remove('visible');
       return;
     }
     const brand = activeBrand;
-    const items = [
-      { key: formatBinding(bindings.throttle, brand), txt: 'Acelerar' },
-      { key: formatBinding(bindings.brake, brand), txt: 'Freno' },
-      { key: formatBinding(bindings.tuck, brand), txt: 'Agacharse' },
-      { key: formatBinding(bindings.hand, brand), txt: 'Mano' },
-      { key: formatBinding(bindings.lookBack, brand), txt: 'Atrás' },
-      { key: formatBinding(bindings.camera, brand), txt: 'Cámara' },
-      { key: getButtonLabel(4, brand) + '/' + getButtonLabel(5, brand), txt: 'Lados' },
-      { key: formatBinding(bindings.pause, brand), txt: 'Pausa' },
-    ];
-    if (window.__APEX_ENGINE__?.isOpenWorld) {
-      items.push({ key: getButtonLabel(8, brand), txt: 'Mapa' });
+    const isOW = !!window.__APEX_ENGINE__?.isOpenWorld;
+    const modeKey = driving
+      ? `drv:${brand}:${isOW ? 1 : 0}:${JSON.stringify(bindings)}`
+      : `menu:${brand}`;
+    if (lastHintsKey !== modeKey) {
+      lastHintsKey = modeKey;
+      const items = driving
+        ? [
+            { key: formatBinding(bindings.throttle, brand), txt: 'Acelerar' },
+            { key: formatBinding(bindings.brake, brand), txt: 'Freno' },
+            { key: formatBinding(bindings.tuck, brand), txt: 'Agacharse' },
+            { key: formatBinding(bindings.hand, brand), txt: 'Mano' },
+            { key: formatBinding(bindings.horn, brand), txt: 'Bocina' },
+            { key: formatBinding(bindings.lookBack, brand), txt: 'Atrás' },
+            { key: formatBinding(bindings.camera, brand), txt: 'Cámara' },
+            { key: getButtonLabel(4, brand) + '/' + getButtonLabel(5, brand), txt: 'Lados' },
+            { key: formatBinding(bindings.pause, brand), txt: 'Pausa' },
+          ]
+        : [
+            { key: getButtonLabel(0, brand), txt: 'Confirmar' },
+            { key: getButtonLabel(1, brand), txt: 'Volver' },
+          ];
+      if (driving && isOW) {
+        items.push({ key: getButtonLabel(8, brand), txt: 'Mapa' });
+      }
+      bar.innerHTML = items.map((it) => {
+        const cls = keyClassFor(it.key, brand);
+        return `<span class="apex-gp-pill"><span class="apex-gp-key ${cls}">${escapeHtml(it.key)}</span><span>${escapeHtml(it.txt)}</span></span>`;
+      }).join('');
     }
-    bar.innerHTML = items.map((it) => {
-      const cls = keyClassFor(it.key, brand);
-      return `<span class="apex-gp-pill"><span class="apex-gp-key ${cls}">${escapeHtml(it.key)}</span><span>${escapeHtml(it.txt)}</span></span>`;
-    }).join('');
     bar.classList.add('visible');
   }
 
@@ -394,9 +697,13 @@
       if (activePadIndex !== null && pads[activePadIndex]) return pads[activePadIndex];
       for (let i = 0; i < pads.length; i++) {
         if (pads[i]) {
+          const wasNone = activePadIndex === null;
           activePadIndex = pads[i].index;
           activeBrand = detectBrand(pads[i].id);
           activePadName = cleanPadName(pads[i].id, activeBrand);
+          if (wasNone && hasGamepadActivity(pads[i])) {
+            inputMode = 'gamepad';
+          }
           return pads[i];
         }
       }
@@ -419,6 +726,8 @@
     eng.cameraLookSide = 0;
     eng.gamepadTuck = 0;
     eng.gamepadHandUp = 0;
+    prevEdge.horn = false;
+    stopHorn();
   }
 
   function rumble(intensity = 0.6, durationMs = 150) {
@@ -621,8 +930,20 @@
       `;
     }).join('');
 
+    const touchVisHtml = TOUCH_VIS_OPTIONS.map((opt) => {
+      const active = touchControlsMode === opt.value;
+      return `<button type="button" class="apex-gp-seg-btn${active ? ' active' : ''}" data-touch-vis="${opt.value}" aria-pressed="${active ? 'true' : 'false'}" data-sfx-role="silent">${escapeHtml(opt.label)}</button>`;
+    }).join('');
+
     host.innerHTML = `
       <div class="apex-gp-section">
+        <div style="margin-bottom:12px;padding:10px 11px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1)">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <div style="font-size:12.5px;font-weight:700;color:#f8fafc">Controles en pantalla</div>
+            <div style="font-size:10px;color:#94a3b8">${touchControlsMode === 'auto' ? 'Según último uso' : touchControlsMode === 'show' ? 'Fijos' : 'Ocultos'}</div>
+          </div>
+          <div class="apex-gp-seg" role="radiogroup" aria-label="Controles en pantalla">${touchVisHtml}</div>
+        </div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
           <div style="font-family:'Chakra Petch',sans-serif;font-size:15px;font-weight:700;color:#facc15;letter-spacing:0.04em">MANDO</div>
           <button type="button" class="apex-sfx-btn" id="apex-gp-reset-btn" style="padding:5px 9px;font-size:10.5px">Controles por defecto</button>
@@ -633,6 +954,12 @@
       </div>
     `;
 
+    host.querySelectorAll('[data-touch-vis]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = btn.getAttribute('data-touch-vis');
+        if (val) setTouchControlsMode(val);
+      });
+    });
     host.querySelector('#apex-gp-reset-btn')?.addEventListener('click', resetBindings);
     host.querySelectorAll('[data-gp-bind]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -748,16 +1075,46 @@
     const gp = getActiveGamepad();
     const eng = window.__APEX_ENGINE__;
 
+    // Handle case where gamepad disappeared without firing gamepaddisconnected
+    if (!gp && activePadIndex !== null) {
+      activePadIndex = null;
+      activePadName = '';
+      activeBrand = 'generic';
+      capturingAction = null;
+      inputMode = 'touch';
+      clearEngineGamepadInputs();
+      syncInputModeClasses();
+      updateHintsBar(false);
+      showToast('Mando desconectado · Control táctil activo', true);
+      renderRemapSection();
+    }
+
     // Handle active remapping capture first
     if (capturingAction) {
       clearEngineGamepadInputs();
       if (gp) pollCapture(gp);
+      syncInputModeClasses();
+      updateHintsBar(false);
       requestAnimationFrame(loop);
       return;
     }
 
-    if (!gp || !eng) {
+    if (!gp) {
       clearEngineGamepadInputs();
+      syncInputModeClasses();
+      updateHintsBar(false);
+      requestAnimationFrame(loop);
+      return;
+    }
+
+    // Last input used wins: any button press or stick movement switches back to gamepad mode
+    if (hasGamepadActivity(gp)) {
+      inputMode = 'gamepad';
+    }
+
+    if (!eng) {
+      clearEngineGamepadInputs();
+      syncInputModeClasses();
       updateHintsBar(false);
       requestAnimationFrame(loop);
       return;
@@ -798,6 +1155,7 @@
     prevEdge.pause = pausePressed;
 
     const driving = isDrivingNow();
+    syncInputModeClasses();
     updateHintsBar(driving);
 
     if (!driving) {
@@ -824,6 +1182,18 @@
     eng.gamepadTuck = readDigitalBinding(gp, bindings.tuck, 0.45) ? 1 : 0;
     eng.gamepadHandUp = readDigitalBinding(gp, bindings.hand, 0.45) ? 1 : 0;
     eng.cameraLookBack = readDigitalBinding(gp, bindings.lookBack, 0.45);
+
+    // Horn (L3 by default, active while held)
+    const hornPressed = readDigitalBinding(gp, bindings.horn, 0.45);
+    if (hornPressed) {
+      if (!prevEdge.horn) {
+        startHorn();
+        rumble(0.18, 80);
+      }
+    } else if (prevEdge.horn || hornActive) {
+      stopHorn();
+    }
+    prevEdge.horn = hornPressed;
 
     // L1/R1 or LB/RB side look
     const lookL = readDigitalBinding(gp, { kind: 'button', index: 4 }, 0.45);
@@ -859,12 +1229,29 @@
     injectStyles();
     observeSettingsModal();
 
+    // Instant return to touch controls when player touches the screen
+    const onTouchActivity = (e) => {
+      if (e && e.isTrusted === false) return;
+      if (e && e.type === 'pointerdown' && e.pointerType !== 'touch') return;
+      if (inputMode !== 'touch' || lastClassState.hidden !== shouldHideTouchControls()) {
+        setInputMode('touch');
+      }
+    };
+    window.addEventListener('touchstart', onTouchActivity, { capture: true, passive: true });
+    window.addEventListener('pointerdown', onTouchActivity, { capture: true, passive: true });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stopHorn();
+    });
+
     window.addEventListener('gamepadconnected', (e) => {
       const gp = e.gamepad;
       if (!gp) return;
       activePadIndex = gp.index;
       activeBrand = detectBrand(gp.id);
       activePadName = cleanPadName(gp.id, activeBrand);
+      inputMode = 'gamepad';
+      syncInputModeClasses();
       showToast(`Mando conectado · ${activePadName}`);
       window.__APEX_UI_SFX__?.playConnect?.();
       renderRemapSection();
@@ -878,12 +1265,16 @@
         activePadName = '';
         activeBrand = 'generic';
         capturingAction = null;
+        inputMode = 'touch';
         clearEngineGamepadInputs();
+        syncInputModeClasses();
         updateHintsBar(false);
         showToast('Mando desconectado · Control táctil activo', true);
         renderRemapSection();
       }
     });
+
+    syncInputModeClasses();
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && capturingAction) {
@@ -904,9 +1295,18 @@
       connected: activePadIndex !== null,
       brand: activeBrand,
       name: activePadName,
+      inputMode,
+      touchControlsMode,
+      touchHidden: shouldHideTouchControls(),
       bindings: { ...bindings },
     }),
+    getInputMode: () => inputMode,
+    getTouchControlsMode: () => touchControlsMode,
+    setTouchControlsMode,
+    shouldHideTouchControls,
     isCapturing: () => !!capturingAction,
+    playHorn,
+    stopHorn,
     rumble,
     resetBindings,
     toggleOpenWorldMap,

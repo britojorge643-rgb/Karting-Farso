@@ -993,7 +993,7 @@
         box-shadow: 0 6px 18px rgba(0,0,0,0.48);
         backdrop-filter: blur(8px);
         touch-action: manipulation;
-        transition: transform 0.14s ease, background 0.16s ease, border-color 0.16s ease;
+        transition: transform 0.18s ease, opacity 0.26s ease, visibility 0.26s ease, background 0.16s ease, border-color 0.16s ease;
       }
       #apex-online-mic-btn svg {
         width: 22px;
@@ -1148,21 +1148,33 @@
         position: fixed;
         inset: auto 0 0 0;
         z-index: 9400;
-        display: none;
+        display: flex;
         align-items: flex-end;
         justify-content: space-between;
         padding: 14px 18px 18px;
         pointer-events: none;
         user-select: none;
         -webkit-user-select: none;
+        opacity: 0;
+        visibility: hidden;
+        transform: translateY(14px);
+        transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s ease;
       }
-      #apex-drive-hud.visible { display: flex; }
+      #apex-drive-hud.visible {
+        opacity: 1;
+        visibility: visible;
+        transform: translateY(0);
+      }
       .apex-ctrl-left, .apex-ctrl-right {
         display: flex;
         align-items: flex-end;
         gap: 12px;
-        pointer-events: auto;
+        pointer-events: none;
         touch-action: none;
+      }
+      #apex-drive-hud.visible .apex-ctrl-left,
+      #apex-drive-hud.visible .apex-ctrl-right {
+        pointer-events: auto;
       }
       .apex-arrow-btn {
         width: 74px;
