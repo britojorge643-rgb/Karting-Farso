@@ -645,26 +645,54 @@
   }
 
   function observeSettingsModal() {
+    let wasOpen = false;
+    let rafPending = false;
     const check = () => {
+      rafPending = false;
       const bd = document.getElementById('apex-ui-settings-backdrop');
-      if (!bd) return;
+      if (!bd) {
+        wasOpen = false;
+        return;
+      }
+      const isOpen = bd.classList.contains('open');
       const modal = bd.querySelector('.apex-sfx-modal');
-      if (!modal) return;
+      if (!modal) {
+        wasOpen = isOpen;
+        return;
+      }
       let host = modal.querySelector('#apex-gp-settings-host');
       if (!host) {
         host = document.createElement('div');
         host.id = 'apex-gp-settings-host';
         modal.appendChild(host);
         renderRemapSection();
-      } else if (bd.classList.contains('open')) {
-        // Refresh status if needed without interrupting capture
-        if (!capturingAction) renderRemapSection();
+      } else if (isOpen && !wasOpen && !capturingAction) {
+        renderRemapSection();
       }
-      if (!bd.classList.contains('open') && capturingAction) {
+      if (!isOpen && capturingAction) {
         capturingAction = null;
       }
+      wasOpen = isOpen;
     };
-    const obs = new MutationObserver(check);
+    const scheduleCheck = (mutations) => {
+      if (mutations && mutations.length) {
+        let relevant = false;
+        for (let i = 0; i < mutations.length; i++) {
+          const t = mutations[i].target;
+          if (t && t.closest && t.closest('#apex-gp-settings-host')) continue;
+          if (t && (t.id === 'apex-ui-settings-backdrop' || (t.closest && t.closest('#apex-ui-settings-backdrop')) || !document.getElementById('apex-ui-settings-backdrop'))) {
+            relevant = true;
+            break;
+          }
+        }
+        if (!relevant) return;
+      }
+      if (!rafPending) {
+        rafPending = true;
+        requestAnimationFrame(check);
+      }
+    };
+    const obs = new MutationObserver(scheduleCheck);
     obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     check();
   }
@@ -675,7 +703,7 @@
     const settingsOpen = !!document.getElementById('apex-ui-settings-backdrop')?.classList.contains('open');
     const modalOpen = !!document.getElementById('apex-modal-backdrop')?.classList.contains('open');
     const welcome = document.getElementById('pantalla-usuario');
-    const welcomeOpen = welcome && window.getComputedStyle(welcome).display !== 'none';
+    const welcomeOpen = !!(welcome && welcome.style.display !== 'none' && welcome.offsetParent !== null);
     return !settingsOpen && !modalOpen && !welcomeOpen && (eng.phase === 'racing' || eng.phase === 'countdown');
   }
 
@@ -756,7 +784,7 @@
     const settingsOpen = !!document.getElementById('apex-ui-settings-backdrop')?.classList.contains('open');
     const modalOpen = !!document.getElementById('apex-modal-backdrop')?.classList.contains('open');
     const welcome = document.getElementById('pantalla-usuario');
-    const welcomeOpen = welcome && window.getComputedStyle(welcome).display !== 'none';
+    const welcomeOpen = !!(welcome && welcome.style.display !== 'none' && welcome.offsetParent !== null);
 
     // Pause toggle allowed during racing, countdown, or paused (not inside modal/welcome)
     const pausePressed = readDigitalBinding(gp, bindings.pause, 0.5);

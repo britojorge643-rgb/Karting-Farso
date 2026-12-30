@@ -667,7 +667,7 @@
     const modalBd = document.getElementById('apex-modal-backdrop');
     if (modalBd && modalBd.classList.contains('open')) return modalBd;
     const welcome = document.getElementById('pantalla-usuario');
-    if (welcome && window.getComputedStyle(welcome).display !== 'none') return welcome;
+    if (welcome && welcome.style.display !== 'none' && welcome.offsetParent !== null) return welcome;
     return document.getElementById('root') || document.body;
   }
 
@@ -676,7 +676,7 @@
     const modalBd = document.getElementById('apex-modal-backdrop');
     if (modalBd && modalBd.classList.contains('open')) return true;
     const welcome = document.getElementById('pantalla-usuario');
-    if (welcome && window.getComputedStyle(welcome).display !== 'none') return true;
+    if (welcome && welcome.style.display !== 'none' && welcome.offsetParent !== null) return true;
     const eng = window.__APEX_ENGINE__;
     if (!eng) return true;
     return eng.phase !== 'racing' && eng.phase !== 'countdown';

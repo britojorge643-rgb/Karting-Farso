@@ -1560,6 +1560,134 @@
         grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: 6px;
       }
+      @media (max-width: 600px) {
+        .apex-career-route {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .apex-career-assign {
+          grid-template-columns: 1fr !important;
+        }
+        .apex-career-svg {
+          display: none !important;
+        }
+      }
+      /* Rotating Planet Earth + Compact World Tour Layout */
+      .apex-wt-hero {
+        display: grid;
+        grid-template-columns: 168px minmax(0, 1fr);
+        gap: 12px;
+        align-items: center;
+        background: radial-gradient(circle at 18% 50%, rgba(14,165,233,0.18), rgba(11,17,30,0.92) 55%);
+        border: 1px solid rgba(56,189,248,0.28);
+        border-radius: 12px;
+        padding: 10px 12px;
+      }
+      .apex-wt-globe-wrap {
+        position: relative;
+        width: 158px;
+        height: 158px;
+        margin: 0 auto;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .apex-wt-globe-canvas {
+        width: 158px;
+        height: 158px;
+        border-radius: 50%;
+        display: block;
+      }
+      @media (max-width: 620px) {
+        .apex-wt-hero {
+          grid-template-columns: 118px minmax(0, 1fr);
+          gap: 10px;
+          padding: 8px 10px;
+        }
+        .apex-wt-globe-wrap, .apex-wt-globe-canvas {
+          width: 114px;
+          height: 114px;
+        }
+      }
+      /* Animated TV & Newspaper Breaking News Overlay */
+      #apex-news-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 12000;
+        background: rgba(4,7,14,0.82);
+        backdrop-filter: blur(7px);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 14px;
+      }
+      #apex-news-backdrop.open { display: flex; }
+      @keyframes apexNewsFlash {
+        0% { opacity: 0.95; }
+        100% { opacity: 0; }
+      }
+      @keyframes apexPaperSpinIn {
+        0% { opacity: 0; transform: scale(0.18) rotate(-520deg); }
+        72% { opacity: 1; transform: scale(1.04) rotate(6deg); }
+        100% { opacity: 1; transform: scale(1) rotate(-1deg); }
+      }
+      @keyframes apexTvSlideIn {
+        0% { opacity: 0; transform: translateY(42px) scale(0.95); }
+        100% { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      @keyframes apexNewsTicker {
+        0% { transform: translateX(0%); }
+        100% { transform: translateX(-50%); }
+      }
+      @keyframes apexLivePulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.3; }
+      }
+      .apex-news-flash-screen {
+        position: fixed;
+        inset: 0;
+        background: #fff;
+        pointer-events: none;
+        animation: apexNewsFlash 0.36s ease-out forwards;
+        z-index: 12001;
+      }
+      .apex-news-paper {
+        width: min(500px, 94vw);
+        max-height: 90dvh;
+        overflow-y: auto;
+        background: linear-gradient(180deg, #f6f1e3 0%, #ebe2ca 100%);
+        color: #111827;
+        border: 3px solid #1f2937;
+        box-shadow: 0 26px 70px rgba(0,0,0,0.82), inset 0 0 0 2px rgba(255,255,255,0.5);
+        padding: 14px 16px 12px;
+        animation: apexPaperSpinIn 0.72s cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
+        font-family: Georgia, "Times New Roman", serif;
+      }
+      .apex-news-tv {
+        width: min(560px, 95vw);
+        max-height: 90dvh;
+        overflow: hidden;
+        background: linear-gradient(145deg, #0b1220 0%, #111b2f 55%, #07101f 100%);
+        border: 2px solid #dc2626;
+        border-radius: 14px;
+        box-shadow: 0 26px 75px rgba(0,0,0,0.85), 0 0 36px rgba(220,38,38,0.28);
+        animation: apexTvSlideIn 0.42s cubic-bezier(0.2, 0.85, 0.25, 1) forwards;
+        color: #f8fafc;
+        font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+      }
+      .apex-news-ticker-track {
+        display: flex;
+        width: max-content;
+        animation: apexNewsTicker 16s linear infinite;
+      }
+      .apex-news-live-dot {
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #fff;
+        animation: apexLivePulse 1s ease-in-out infinite;
+      }
       .apex-career-stop {
         padding: 7px 8px;
         border-radius: 8px;
@@ -2582,7 +2710,18 @@
     return bd;
   }
 
+  let _earthRafId = 0;
+  let _earthCurrentLon = -4;
+  let _earthCurrentLat = 39;
+  function stopEarthGlobe() {
+    if (_earthRafId) {
+      cancelAnimationFrame(_earthRafId);
+      _earthRafId = 0;
+    }
+  }
+
   function closeModal() {
+    stopEarthGlobe();
     if (state.onlinePendingTimer) {
       clearTimeout(state.onlinePendingTimer);
       state.onlinePendingTimer = null;
@@ -2698,19 +2837,22 @@
   // Modo Historia: empieza en Chile y avanza a pistas internacionales famosas de karting.
   // Para agregar más pistas chilenas más adelante, insértalas justo después de la parada 1 (Chile).
   const WORLD_TOUR_CALENDAR = [
-    { round: 1, season: 1, seasonName: 'Temporada 1 · Inicio en Chile', country: 'Chile', flagCode: 'cl', city: 'KM42', eventName: 'Gran Premio de Chile · KM42', circuitId: 'km42', lighting: 'day', laps: 3, aiCount: 7, difficulty: 'amateur', targetPos: 5, targetLapMs: 45000 },
-    { round: 2, season: 2, seasonName: 'Temporada 2 · Tour Internacional', country: 'España', flagCode: 'es', city: 'Zaragoza', eventName: 'Internacional de Zuera', circuitId: 'zuera', lighting: 'day', laps: 3, aiCount: 8, difficulty: 'amateur', targetPos: 4, targetLapMs: 44000 },
-    { round: 3, season: 2, seasonName: 'Temporada 2 · Tour Internacional', country: 'Italia', flagCode: 'it', city: 'Lonato', eventName: 'South Garda Karting', circuitId: 'lonato', lighting: 'day', laps: 3, aiCount: 9, difficulty: 'amateur', targetPos: 4, targetLapMs: 39000 },
-    { round: 4, season: 2, seasonName: 'Temporada 2 · Tour Internacional', country: 'Italia', flagCode: 'it', city: 'Sarno', eventName: 'Internacional de Nápoles', circuitId: 'sarno', lighting: 'sunset', laps: 3, aiCount: 9, difficulty: 'pro', targetPos: 3, targetLapMs: 42000 },
-    { round: 5, season: 2, seasonName: 'Temporada 2 · Tour Internacional', country: 'Italia', flagCode: 'it', city: 'Véneto', eventName: 'Adria Karting Raceway', circuitId: 'adria', lighting: 'night', laps: 3, aiCount: 10, difficulty: 'pro', targetPos: 3, targetLapMs: 40000 },
-    { round: 6, season: 2, seasonName: 'Temporada 2 · Tour Internacional', country: 'Bélgica', flagCode: 'be', city: 'Limburgo', eventName: 'Karting Genk', circuitId: 'genk', lighting: 'day', laps: 3, aiCount: 10, difficulty: 'pro', targetPos: 3, targetLapMs: 41000 },
-    { round: 7, season: 2, seasonName: 'Temporada 2 · Tour Internacional', country: 'Suecia', flagCode: 'se', city: 'Escania', eventName: 'Åsum Ring · Kristianstad', circuitId: 'kristianstad', lighting: 'sunset', laps: 3, aiCount: 11, difficulty: 'pro', targetPos: 3, targetLapMs: 39500 },
-    { round: 8, season: 3, seasonName: 'Temporada 3 · Serie Mundial FIA', country: 'España', flagCode: 'es', city: 'Cheste', eventName: 'Open de Valencia', circuitId: 'valencia', lighting: 'sunset', laps: 3, aiCount: 11, difficulty: 'pro', targetPos: 3, targetLapMs: 39000 },
-    { round: 9, season: 3, seasonName: 'Temporada 3 · Serie Mundial FIA', country: 'Italia', flagCode: 'it', city: 'Lombardía', eventName: 'Masters de Monza', circuitId: 'monza', lighting: 'day', laps: 4, aiCount: 12, difficulty: 'pro', targetPos: 3, targetLapMs: 37000 },
-    { round: 10, season: 3, seasonName: 'Temporada 3 · Serie Mundial FIA', country: 'Reino Unido', flagCode: 'gb', city: 'Northampton', eventName: 'Copa Silverstone', circuitId: 'silverstone', lighting: 'sunset', laps: 4, aiCount: 12, difficulty: 'pro', targetPos: 2, targetLapMs: 46000 },
-    { round: 11, season: 3, seasonName: 'Temporada 3 · Serie Mundial FIA', country: 'Mónaco', flagCode: 'mc', city: 'Montecarlo', eventName: 'Clásico de Montecarlo', circuitId: 'monaco', lighting: 'day', laps: 4, aiCount: 13, difficulty: 'pro', targetPos: 2, targetLapMs: 42000 },
-    { round: 12, season: 3, seasonName: 'Temporada 3 · Serie Mundial FIA', country: 'Bélgica', flagCode: 'be', city: 'Ardenas', eventName: 'Gran Final en Spa', circuitId: 'spa', lighting: 'sunset', laps: 4, aiCount: 14, difficulty: 'pro', targetPos: 1, targetLapMs: 49000 },
-  ];
+    // Temporada 1 · Iniciación (Fácil → Media)
+    { round: 1, season: 1, diffLevel: 1, diffLabel: 'Fácil', seasonName: 'Temporada 1 · Iniciación', country: 'España', flagCode: 'es', city: 'Cheste', eventName: 'Open de Valencia', circuitId: 'valencia', lighting: 'day', laps: 2, aiCount: 6, difficulty: 'amateur', targetPos: 5, targetLapMs: 42000 },
+    { round: 2, season: 1, diffLevel: 1, diffLabel: 'Fácil', seasonName: 'Temporada 1 · Iniciación', country: 'Italia', flagCode: 'it', city: 'Lonato', eventName: 'South Garda Karting', circuitId: 'lonato', lighting: 'day', laps: 3, aiCount: 7, difficulty: 'amateur', targetPos: 5, targetLapMs: 39000 },
+    { round: 3, season: 1, diffLevel: 2, diffLabel: 'Media', seasonName: 'Temporada 1 · Iniciación', country: 'Suecia', flagCode: 'se', city: 'Escania', eventName: 'Åsum Ring · Kristianstad', circuitId: 'kristianstad', lighting: 'day', laps: 3, aiCount: 7, difficulty: 'amateur', targetPos: 4, targetLapMs: 39500 },
+    { round: 4, season: 1, diffLevel: 2, diffLabel: 'Media', seasonName: 'Temporada 1 · Iniciación', country: 'Italia', flagCode: 'it', city: 'Lombardía', eventName: 'Masters de Monza', circuitId: 'monza', lighting: 'day', laps: 3, aiCount: 8, difficulty: 'amateur', targetPos: 4, targetLapMs: 37500 },
+    // Temporada 2 · Tour Internacional (Media-Alta → Difícil)
+    { round: 5, season: 2, diffLevel: 3, diffLabel: 'Media-Alta', seasonName: 'Temporada 2 · Tour Internacional', country: 'Italia', flagCode: 'it', city: 'Véneto', eventName: 'Adria Karting Raceway', circuitId: 'adria', lighting: 'night', laps: 3, aiCount: 9, difficulty: 'pro', targetPos: 4, targetLapMs: 39500 },
+    { round: 6, season: 2, diffLevel: 3, diffLabel: 'Media-Alta', seasonName: 'Temporada 2 · Tour Internacional', country: 'Bélgica', flagCode: 'be', city: 'Limburgo', eventName: 'Karting Genk', circuitId: 'genk', lighting: 'day', laps: 3, aiCount: 9, difficulty: 'pro', targetPos: 3, targetLapMs: 40500 },
+    { round: 7, season: 2, diffLevel: 4, diffLabel: 'Difícil', seasonName: 'Temporada 2 · Tour Internacional', country: 'Italia', flagCode: 'it', city: 'Sarno', eventName: 'Internacional de Nápoles', circuitId: 'sarno', lighting: 'sunset', laps: 3, aiCount: 10, difficulty: 'pro', targetPos: 3, targetLapMs: 41500 },
+    { round: 8, season: 2, diffLevel: 4, diffLabel: 'Difícil', seasonName: 'Temporada 2 · Tour Internacional', country: 'España', flagCode: 'es', city: 'Zaragoza', eventName: 'Internacional de Zuera', circuitId: 'zuera', lighting: 'day', laps: 3, aiCount: 10, difficulty: 'pro', targetPos: 3, targetLapMs: 43000 },
+    // Temporada 3 · Élite Mundial (Muy Difícil → Leyenda)
+    { round: 9, season: 3, diffLevel: 5, diffLabel: 'Muy Difícil', seasonName: 'Temporada 3 · Élite Mundial', country: 'Mónaco', flagCode: 'mc', city: 'Montecarlo', eventName: 'Clásico de Montecarlo', circuitId: 'monaco', lighting: 'day', laps: 3, aiCount: 11, difficulty: 'pro', targetPos: 2, targetLapMs: 42000 },
+    { round: 10, season: 3, diffLevel: 5, diffLabel: 'Muy Difícil', seasonName: 'Temporada 3 · Élite Mundial', country: 'Reino Unido', flagCode: 'gb', city: 'Northampton', eventName: 'Copa Silverstone', circuitId: 'silverstone', lighting: 'sunset', laps: 4, aiCount: 12, difficulty: 'pro', targetPos: 2, targetLapMs: 45500 },
+    { round: 11, season: 3, diffLevel: 6, diffLabel: 'Experto', seasonName: 'Temporada 3 · Élite Mundial', country: 'Chile', flagCode: 'cl', city: 'KM42', eventName: 'Desafío Chile · KM42', circuitId: 'km42', lighting: 'sunset', laps: 4, aiCount: 13, difficulty: 'pro', targetPos: 2, targetLapMs: 43500 },
+    { round: 12, season: 3, diffLevel: 6, diffLabel: 'Leyenda', seasonName: 'Temporada 3 · Élite Mundial', country: 'Bélgica', flagCode: 'be', city: 'Ardenas', eventName: 'Gran Final en Spa', circuitId: 'spa', lighting: 'sunset', laps: 4, aiCount: 14, difficulty: 'pro', targetPos: 1, targetLapMs: 48500 },
+  ]
 
   function createFreshCareer() {
     return {
@@ -2811,8 +2953,20 @@
       eng.customStyle = { ...target.colors };
       eng.upgrades = { ...target.upgrades };
     }
+    const pilotLabel = getSafePilotName();
     showToast(`¡Contrato firmado con ${target.name}!`);
     openCareerModal();
+    showCareerNewsFlash({
+      mode: 'paper',
+      tag: 'FICHAJE BOMBA',
+      icon: '✍️',
+      accent: target.colors?.primary || '#dc2626',
+      country: target.category || 'Gira Mundial',
+      headline: `${pilotLabel} firma con ${target.name}`,
+      sub: `${target.category} · Dorsal #${target.colors?.number || '07'} · Auto ${target.rating}/100`,
+      body: `El piloto ${pilotLabel} ha sellado su traspaso oficial a ${target.name}. ${target.pitch || 'Afrontará las próximas fechas con un kart renovado.'}`,
+      ticker: `FICHAJE OFICIAL • ${pilotLabel} ficha por ${target.name} • Dorsal #${target.colors?.number || '07'} • `,
+    });
   }
 
   function declineCareerOffer(teamId) {
@@ -3076,9 +3230,38 @@
       newOffers,
     };
 
+    const pilotLabel = getSafePilotName();
+    const wonRace = position === 1;
+    const isChamp = isFinalRound && wonRace;
+    const newsPayload = {
+      mode: isChamp || wonRace ? 'paper' : 'tv',
+      tag: isChamp ? 'CAMPEÓN MUNDIAL' : wonRace ? '¡VICTORIA!' : position <= 3 ? 'PODIO OFICIAL' : 'RESUMEN GP',
+      icon: isChamp ? '👑' : wonRace ? '🏆' : position <= 3 ? '🥇' : '🏁',
+      accent: isChamp ? '#ca8a04' : wonRace ? '#16a34a' : '#dc2626',
+      flagCode: round.flagCode,
+      country: round.country,
+      headline: isChamp
+        ? `¡${pilotLabel} ES CAMPEÓN MUNDIAL!`
+        : wonRace
+          ? `¡${pilotLabel} gana en ${round.country}!`
+          : position <= 3
+            ? `${pilotLabel} sube al podio en ${round.shortName || round.country}`
+            : `${pilotLabel} finaliza P${position} en ${round.country}`,
+      sub: `${round.eventName} · ${team.name} · +${pts} pts`,
+      body: isChamp
+        ? `Con una actuación histórica en la final de Spa, ${pilotLabel} levanta la copa de la Gira Mundial de Karting.`
+        : wonRace
+          ? `Dominio total con ${team.name}: mejor vuelta ${bestMs ? fmtTime(bestMs) : '--:--'} y + ${xpGain} XP para el campeonato.`
+          : `Sólida actuación en ${round.eventName} frente a ${totalRacers} pilotos. ${hitObjective ? 'Objetivo del equipo cumplido.' : 'El equipo prepara la siguiente parada.'}`,
+      ticker: `ÚLTIMA HORA • ${pilotLabel} P${position}/${totalRacers} en ${round.eventName} (${round.country}) • +${pts} pts • ${team.name} • `,
+    };
+
     // Delay briefly so player sees checkered flag / finish celebration first
     setTimeout(() => {
-      if (state.openModal !== 'online') openCareerResultModal();
+      if (state.openModal === 'online') return;
+      showCareerNewsFlash(newsPayload, () => {
+        if (state.openModal !== 'online') openCareerResultModal();
+      });
     }, 900);
   }
 
@@ -3179,6 +3362,315 @@
     });
   }
 
+
+  const TRACK_GEO = {
+    valencia: { lat: 39.48, lon: -0.75 },
+    lonato: { lat: 45.46, lon: 10.48 },
+    kristianstad: { lat: 56.03, lon: 14.15 },
+    monza: { lat: 45.62, lon: 9.28 },
+    adria: { lat: 45.05, lon: 12.06 },
+    genk: { lat: 50.97, lon: 5.5 },
+    sarno: { lat: 40.81, lon: 14.62 },
+    zuera: { lat: 41.87, lon: -0.79 },
+    monaco: { lat: 43.73, lon: 7.42 },
+    silverstone: { lat: 52.07, lon: -1.02 },
+    km42: { lat: -33.45, lon: -70.65 },
+    spa: { lat: 50.44, lon: 5.97 },
+  };
+
+  // Simplified world continents [lon, lat] polygons for crisp orthographic globe rendering
+  const EARTH_CONTINENTS = [
+    [[-168,66],[-152,70],[-130,70],[-110,69],[-90,68],[-78,62],[-65,58],[-55,51],[-64,45],[-70,41],[-76,35],[-81,25],[-83,29],[-90,29],[-97,26],[-96,19],[-88,21],[-83,10],[-79,8],[-88,14],[-96,16],[-105,20],[-112,28],[-117,32],[-124,42],[-125,49],[-138,59],[-152,60],[-166,60]],
+    [[-79,9],[-70,12],[-60,8],[-50,0],[-35,-6],[-38,-15],[-41,-23],[-48,-28],[-53,-34],[-58,-38],[-65,-42],[-67,-55],[-73,-53],[-74,-43],[-72,-33],[-71,-18],[-81,-5],[-78,2]],
+    [[-10,36],[-9,43],[-2,43],[-4,48],[2,51],[8,54],[10,58],[5,61],[12,66],[22,70],[31,70],[32,62],[28,55],[30,46],[26,41],[20,39],[16,40],[13,44],[8,44],[2,41],[-5,36]],
+    [[-10,36],[-2,36],[10,37],[16,32],[25,31],[33,31],[38,21],[43,12],[51,12],[49,2],[41,-1],[39,-11],[35,-24],[28,-33],[18,-34],[14,-22],[12,-10],[9,4],[0,5],[-8,5],[-14,10],[-17,15],[-16,21],[-12,29]],
+    [[28,46],[38,48],[42,56],[54,66],[74,72],[104,74],[136,71],[162,67],[168,61],[152,58],[140,54],[132,43],[124,40],[121,31],[114,22],[108,16],[104,10],[100,14],[97,16],[90,22],[80,10],[72,18],[64,25],[56,26],[46,29],[36,33],[32,37],[26,41]],
+    [[114,-22],[122,-17],[132,-12],[142,-11],[146,-18],[153,-26],[150,-36],[140,-38],[129,-33],[116,-34],[114,-28]],
+    [[-50,60],[-34,66],[-18,74],[-24,81],[-46,82],[-62,76],[-54,67]],
+  ];
+
+  function startEarthGlobe(canvas, roundIndex) {
+    stopEarthGlobe();
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const size = canvas.clientWidth || 158;
+    canvas.width = Math.round(size * dpr);
+    canvas.height = Math.round(size * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    const R = size * 0.43;
+    const activeRound = WORLD_TOUR_CALENDAR[Math.max(0, Math.min(WORLD_TOUR_CALENDAR.length - 1, roundIndex))];
+    const targetGeo = TRACK_GEO[activeRound?.circuitId] || { lat: 39.48, lon: -0.75 };
+
+    const deg2rad = Math.PI / 180;
+    const project = (lon, lat, centerLon, centerLat) => {
+      const lam = lon * deg2rad;
+      const phi = lat * deg2rad;
+      const lam0 = centerLon * deg2rad;
+      const phi0 = centerLat * deg2rad;
+      const cosc = Math.sin(phi0) * Math.sin(phi) + Math.cos(phi0) * Math.cos(phi) * Math.cos(lam - lam0);
+      const x = R * Math.cos(phi) * Math.sin(lam - lam0);
+      const y = -R * (Math.cos(phi0) * Math.sin(phi) - Math.sin(phi0) * Math.cos(phi) * Math.cos(lam - lam0));
+      return { x: cx + x, y: cy + y, z: cosc };
+    };
+
+    const shortDeltaLon = (from, to) => ((to - from + 540) % 360) - 180;
+    let driftPhase = 0;
+
+    const frame = () => {
+      if (!canvas.isConnected) { stopEarthGlobe(); return; }
+      driftPhase += 0.012;
+      const tgtLon = targetGeo.lon + Math.sin(driftPhase * 0.55) * 14;
+      const tgtLat = targetGeo.lat * 0.65 + 10 + Math.cos(driftPhase * 0.4) * 5;
+      _earthCurrentLon += shortDeltaLon(_earthCurrentLon, tgtLon) * 0.065;
+      _earthCurrentLat += (tgtLat - _earthCurrentLat) * 0.065;
+
+      ctx.clearRect(0, 0, size, size);
+
+      // Subtle atmospheric halo
+      const halo = ctx.createRadialGradient(cx, cy, R * 0.85, cx, cy, R * 1.17);
+      halo.addColorStop(0, 'rgba(56,189,248,0.42)');
+      halo.addColorStop(1, 'rgba(56,189,248,0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * 1.17, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Clip to globe sphere
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.clip();
+
+      // Ocean gradient
+      const ocean = ctx.createRadialGradient(cx - R * 0.3, cy - R * 0.35, R * 0.08, cx, cy, R * 1.1);
+      ocean.addColorStop(0, '#0ea5e9');
+      ocean.addColorStop(0.55, '#0369a1');
+      ocean.addColorStop(1, '#082f49');
+      ctx.fillStyle = ocean;
+      ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+
+      // Graticule grid
+      ctx.strokeStyle = 'rgba(186,230,253,0.16)';
+      ctx.lineWidth = 0.7;
+      for (let lat = -60; lat <= 60; lat += 30) {
+        ctx.beginPath();
+        let started = false;
+        for (let lon = -180; lon <= 180; lon += 10) {
+          const p = project(lon, lat, _earthCurrentLon, _earthCurrentLat);
+          if (p.z > 0) { if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y); }
+          else started = false;
+        }
+        ctx.stroke();
+      }
+      for (let lon = -180; lon < 180; lon += 30) {
+        ctx.beginPath();
+        let started = false;
+        for (let lat = -80; lat <= 80; lat += 10) {
+          const p = project(lon, lat, _earthCurrentLon, _earthCurrentLat);
+          if (p.z > 0) { if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y); }
+          else started = false;
+        }
+        ctx.stroke();
+      }
+
+      // Continents
+      ctx.fillStyle = '#15803d';
+      ctx.strokeStyle = '#4ade80';
+      ctx.lineWidth = 0.65;
+      for (const poly of EARTH_CONTINENTS) {
+        ctx.beginPath();
+        let vis = 0;
+        let first = true;
+        for (const [lon, lat] of poly) {
+          const p = project(lon, lat, _earthCurrentLon, _earthCurrentLat);
+          if (p.z > -0.1) vis++;
+          if (first) { ctx.moveTo(p.x, p.y); first = false; }
+          else ctx.lineTo(p.x, p.y);
+        }
+        ctx.closePath();
+        if (vis >= 3) {
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+
+      // Route arcs between consecutive stops
+      for (let i = 0; i < WORLD_TOUR_CALENDAR.length - 1; i++) {
+        const a = TRACK_GEO[WORLD_TOUR_CALENDAR[i].circuitId];
+        const b = TRACK_GEO[WORLD_TOUR_CALENDAR[i + 1].circuitId];
+        if (!a || !b) continue;
+        const done = i < roundIndex;
+        ctx.strokeStyle = done ? 'rgba(74,222,128,0.85)' : 'rgba(250,204,21,0.45)';
+        ctx.lineWidth = done ? 1.6 : 1;
+        ctx.setLineDash(done ? [] : [2, 2]);
+        ctx.beginPath();
+        let started = false;
+        for (let st = 0; st <= 12; st++) {
+          const u = st / 12;
+          const lon = a.lon + shortDeltaLon(a.lon, b.lon) * u;
+          const lat = a.lat + (b.lat - a.lat) * u;
+          const p = project(lon, lat, _earthCurrentLon, _earthCurrentLat);
+          if (p.z > 0) { if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y); }
+          else started = false;
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Stop pin markers
+      WORLD_TOUR_CALENDAR.forEach((r, i) => {
+        const g = TRACK_GEO[r.circuitId];
+        if (!g) return;
+        const p = project(g.lon, g.lat, _earthCurrentLon, _earthCurrentLat);
+        if (p.z <= 0.05) return;
+        const done = i < roundIndex;
+        const current = i === roundIndex;
+        if (current) {
+          const pulse = 5 + Math.sin(driftPhase * 4.5) * 2.8;
+          ctx.strokeStyle = 'rgba(250,204,21,0.85)';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, pulse, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = '#facc15';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 3.6, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = done ? '#4ade80' : '#f8fafc';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, done ? 2.6 : 1.9, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+
+      // Crisp specular highlight
+      const gloss = ctx.createRadialGradient(cx - R * 0.35, cy - R * 0.35, 1, cx, cy, R);
+      gloss.addColorStop(0, 'rgba(255,255,255,0.22)');
+      gloss.addColorStop(0.55, 'rgba(255,255,255,0)');
+      gloss.addColorStop(1, 'rgba(0,0,0,0.42)');
+      ctx.fillStyle = gloss;
+      ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+      ctx.restore();
+
+      // Subtle rim ring
+      ctx.strokeStyle = 'rgba(125,211,252,0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.stroke();
+
+      _earthRafId = requestAnimationFrame(frame);
+    };
+    _earthRafId = requestAnimationFrame(frame);
+  }
+
+  const STORAGE_LATEST_NEWS = 'apex_latest_news_v1';
+  function saveLatestNews(item) {
+    state.lastNewsItem = item;
+    try { localStorage.setItem(STORAGE_LATEST_NEWS, JSON.stringify(item)); } catch {}
+  }
+  function getLatestNews() {
+    if (state.lastNewsItem) return state.lastNewsItem;
+    try {
+      const raw = localStorage.getItem(STORAGE_LATEST_NEWS);
+      if (raw) return JSON.parse(raw);
+    } catch {}
+    return null;
+  }
+
+  function showCareerNewsFlash(item, onDone) {
+    if (!item) { if (onDone) onDone(); return; }
+    saveLatestNews(item);
+    let bd = document.getElementById('apex-news-backdrop');
+    if (!bd) {
+      bd = document.createElement('div');
+      bd.id = 'apex-news-backdrop';
+      document.body.appendChild(bd);
+    }
+    const mode = item.mode === 'paper' ? 'paper' : 'tv';
+    const dateStr = new Date().toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' }).toUpperCase();
+    const flag = item.flagCode ? renderFlagSvg(item.flagCode, item.country || '', 24, 16) : '';
+    const accent = item.accent || '#dc2626';
+    const ticker = escapeHtml(item.ticker || `ÚLTIMA HORA • ${item.headline} • ${item.sub || ''} • `);
+
+    const closeNews = () => {
+      bd.classList.remove('open');
+      bd.innerHTML = '';
+      if (typeof onDone === 'function') onDone();
+    };
+
+    try { window.__APEX_UI_SFX__?.playConfirm?.(); } catch {}
+
+    if (mode === 'paper') {
+      bd.innerHTML = `
+        <div class="apex-news-flash-screen"></div>
+        <div class="apex-news-paper" role="dialog" aria-label="Noticia del diario">
+          <div style="border-bottom:3px double #1f2937;padding-bottom:6px;margin-bottom:8px;text-align:center">
+            <div style="display:flex;justify-content:space-between;font-size:9px;font-weight:700;letter-spacing:0.08em;color:#374151;font-family:'Plus Jakarta Sans',sans-serif">
+              <span>EDICIÓN ESPECIAL</span>
+              <span>${escapeHtml(dateStr)}</span>
+            </div>
+            <div style="font-size:clamp(22px,4.5vw,30px);font-weight:900;letter-spacing:-0.02em;line-height:1.05;margin-top:2px;color:#0f172a">EL DIARIO DEL MOTOR</div>
+          </div>
+          <div style="display:inline-flex;align-items:center;gap:6px;background:${escapeHtml(accent)};color:#fff;font-family:'Plus Jakarta Sans',sans-serif;font-size:10px;font-weight:800;letter-spacing:0.08em;padding:2px 8px;border-radius:3px;text-transform:uppercase;margin-bottom:6px">${escapeHtml(item.tag || 'PORTADA')}</div>
+          <div style="font-size:clamp(19px,3.8vw,26px);font-weight:900;line-height:1.08;color:#111827;margin-bottom:8px">${escapeHtml(item.headline)}</div>
+          <div style="display:flex;gap:12px;align-items:center;background:#111827;color:#f8fafc;border-radius:6px;padding:10px 12px;margin-bottom:10px;font-family:'Plus Jakarta Sans',sans-serif">
+            <div style="font-size:32px;line-height:1">${escapeHtml(item.icon || '🏆')}</div>
+            <div style="min-width:0;flex:1">
+              <div style="display:flex;align-items:center;gap:6px;font-weight:800;font-size:13px;color:#fde047">${flag}<span>${escapeHtml(item.country || 'Gira Mundial')}</span></div>
+              <div style="font-size:12px;color:#e2e8f0;margin-top:2px">${escapeHtml(item.sub || '')}</div>
+            </div>
+          </div>
+          <div style="font-size:13px;line-height:1.4;color:#1f2937;margin-bottom:12px">${escapeHtml(item.body || '')}</div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;font-family:'Plus Jakarta Sans',sans-serif">
+            <button type="button" id="apex-news-close" style="background:#111827;color:#facc15;border:0;border-radius:7px;padding:8px 18px;font-size:12px;font-weight:800;cursor:pointer;letter-spacing:0.04em">CONTINUAR</button>
+          </div>
+        </div>
+      `;
+    } else {
+      bd.innerHTML = `
+        <div class="apex-news-flash-screen"></div>
+        <div class="apex-news-tv" role="dialog" aria-label="Noticia de televisión">
+          <div style="background:linear-gradient(90deg,${escapeHtml(accent)},#991b1b);padding:8px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px">
+            <div style="display:flex;align-items:center;gap:8px">
+              <span style="display:inline-flex;align-items:center;gap:5px;background:rgba(0,0,0,0.32);padding:2px 8px;border-radius:4px;font-size:10px;font-weight:900;letter-spacing:0.08em"><span class="apex-news-live-dot"></span>EN VIVO</span>
+              <span style="font-size:13px;font-weight:900;letter-spacing:0.06em">APEX TV · ÚLTIMA HORA</span>
+            </div>
+            <span style="font-size:10px;font-weight:700;opacity:0.9">${escapeHtml(dateStr)}</span>
+          </div>
+          <div style="padding:16px 18px 14px">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+              ${flag}
+              <span style="font-size:11px;font-weight:800;color:#38bdf8;text-transform:uppercase;letter-spacing:0.07em">${escapeHtml(item.tag || 'FLASH INFORMATIVO')}</span>
+            </div>
+            <div style="font-size:clamp(20px,4vw,27px);font-weight:900;line-height:1.1;color:#fff;margin-bottom:8px">${escapeHtml(item.headline)}</div>
+            <div style="font-size:13px;color:#fde047;font-weight:700;margin-bottom:6px">${escapeHtml(item.sub || '')}</div>
+            <div style="font-size:12.5px;color:#cbd5e1;line-height:1.45;margin-bottom:14px">${escapeHtml(item.body || '')}</div>
+            <div style="display:flex;justify-content:flex-end">
+              <button type="button" id="apex-news-close" style="background:linear-gradient(180deg,#fde047,#eab308);color:#0f172a;border:0;border-radius:8px;padding:8px 20px;font-size:12.5px;font-weight:900;cursor:pointer">CONTINUAR</button>
+            </div>
+          </div>
+          <div style="background:#0f172a;border-top:2px solid #facc15;padding:6px 0;overflow:hidden;white-space:nowrap;font-size:11px;font-weight:700;color:#fde047">
+            <div class="apex-news-ticker-track">
+              <span style="padding-right:36px">${ticker}</span>
+              <span style="padding-right:36px">${ticker}</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    bd.classList.add('open');
+    bd.querySelector('#apex-news-close')?.addEventListener('click', closeNews);
+    bd.onclick = (e) => { if (e.target === bd) closeNews(); };
+  }
+
   function openCareerModal() {
     state.openModal = 'career';
     const career = ensureCareer();
@@ -3223,15 +3715,35 @@
           ? `<div style="font-size:11.5px;color:#94a3b8">Próximo contrato en la mira: <strong style="color:#e2e8f0">${escapeHtml(nextTeam.name)}</strong> (${escapeHtml(nextTeam.category)}) · Requiere Nivel ${nextTeam.reqLevel} y ${nextTeam.reqPoints} pts.</div>`
           : `<div style="font-size:11.5px;color:#facc15">Ya corres en la categoría más alta disponible. La temporada de Fórmula 1 llegará en una futura actualización.</div>`);
 
-    const calendarHtml = WORLD_TOUR_CALENDAR.map((r, i) => {
-      const done = i < career.roundIndex || (career.champion && i === WORLD_TOUR_CALENDAR.length - 1);
-      const current = !career.champion && i === career.roundIndex;
-      const cls = done ? 'apex-career-stop done' : current ? 'apex-career-stop current' : 'apex-career-stop';
-      const flag = renderFlagSvg(r.flagCode, r.country, 16, 11);
+    const diffBadgeColor = (lv) => lv <= 1 ? '#22c55e' : lv === 2 ? '#84cc16' : lv === 3 ? '#facc15' : lv === 4 ? '#fb923c' : lv === 5 ? '#f87171' : '#e879f9';
+    const seasonGroups = [
+      { id: 1, title: 'Temporada 1 · Iniciación (Fácil → Media)', color: '#4ade80' },
+      { id: 2, title: 'Temporada 2 · Tour Internacional (Media-Alta → Difícil)', color: '#facc15' },
+      { id: 3, title: 'Temporada 3 · Élite Mundial (Muy Difícil → Leyenda)', color: '#fb7185' },
+    ];
+    const calendarHtml = seasonGroups.map((sg) => {
+      const stops = WORLD_TOUR_CALENDAR.filter((r) => r.season === sg.id).map((r) => {
+        const i = r.round - 1;
+        const done = i < career.roundIndex || (career.champion && i === WORLD_TOUR_CALENDAR.length - 1);
+        const current = !career.champion && i === career.roundIndex;
+        const cls = done ? 'apex-career-stop done' : current ? 'apex-career-stop current' : 'apex-career-stop';
+        const flag = renderFlagSvg(r.flagCode, r.country, 15, 10);
+        const dc = diffBadgeColor(r.diffLevel);
+        return `
+          <div class="${cls}">
+            <div class="stop-num" style="display:flex;align-items:center;justify-content:space-between;gap:4px">
+              <span style="display:inline-flex;align-items:center;gap:4px;min-width:0">${flag}<span>${done ? '✓ ' : ''}${String(r.round).padStart(2, '0')}</span></span>
+              <span style="font-size:9px;font-weight:800;padding:1px 5px;border-radius:4px;background:${dc}22;color:${dc};border:1px solid ${dc}55">N${r.diffLevel}</span>
+            </div>
+            <div style="font-weight:${current ? 700 : 600};margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${current ? '#fff' : done ? '#cbd5e1' : '#94a3b8'}">${escapeHtml(r.eventName)}</div>
+            <div style="font-size:9.5px;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(r.country)} · ${escapeHtml(r.diffLabel)}</div>
+          </div>
+        `;
+      }).join('');
       return `
-        <div class="${cls}">
-          <div class="stop-num" style="display:flex;align-items:center;gap:4px">${flag}<span>${done ? '✓ ' : ''}${String(r.round).padStart(2, '0')} · ${escapeHtml(r.country)}</span></div>
-          <div style="font-weight:${current ? 700 : 500};margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(r.eventName)}</div>
+        <div style="display:flex;flex-direction:column;gap:4px">
+          <div style="font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:0.05em;color:${sg.color}">${escapeHtml(sg.title)}</div>
+          <div class="apex-career-route">${stops}</div>
         </div>
       `;
     }).join('');
@@ -3255,90 +3767,99 @@
       `
       : `<button type="button" class="apex-tool-btn" id="apex-c-reset" style="font-size:11px">Reiniciar gira</button>`;
 
+    const latestNews = getLatestNews() || {
+      mode: 'tv',
+      tag: 'ARRANCA LA TEMPORADA',
+      icon: '🌍',
+      accent: '#dc2626',
+      flagCode: round.flagCode,
+      country: round.country,
+      headline: `${getSafePilotName()} debuta en la Gira Mundial`,
+      sub: `${team.name} · Parada ${round.round}: ${round.eventName}`,
+      body: `Comienza el camino hacia la Fórmula 1. La escudería ${team.name} confirma a ${getSafePilotName()} para competir en los 12 circuitos internacionales.`,
+      ticker: `ÚLTIMA HORA • Comienza la Gira Mundial en ${round.country} • Piloto: ${getSafePilotName()} • Escudería: ${team.name} • `,
+    };
+    const diffCol = round.diffLevel <= 1 ? '#22c55e' : round.diffLevel === 2 ? '#84cc16' : round.diffLevel === 3 ? '#facc15' : round.diffLevel === 4 ? '#fb923c' : round.diffLevel === 5 ? '#f87171' : '#e879f9';
+
     bd.innerHTML = `
-      <div class="apex-modal apex-font-sans" style="max-width:720px">
-        <div class="apex-modal-hdr">
-          <div>
-            <div class="apex-font-display" style="font-size:22px;font-weight:700;color:#f8fafc">Gira Mundial · Camino a la Fórmula 1</div>
-            <div class="apex-career-meta" style="margin-top:2px">
-              <span>${escapeHtml(round.seasonName)}</span>
+      <div class="apex-modal apex-font-sans" style="max-width:730px;padding:11px 14px;max-height:94dvh">
+        <div class="apex-modal-hdr" style="padding-bottom:7px;margin-bottom:9px">
+          <div style="min-width:0">
+            <div class="apex-font-display" style="font-size:19px;font-weight:700;color:#f8fafc;line-height:1.05">Gira Mundial · Modo Historia</div>
+            <div class="apex-career-meta" style="margin-top:2px;font-size:10.5px">
+              <span>${escapeHtml(team.name)}</span>
               <span>·</span>
-              <span>Parada ${round.round} de ${WORLD_TOUR_CALENDAR.length}</span>
+              <span style="color:#38bdf8;font-weight:700">Nv ${lvl} (${xpInLevel}/150 XP)</span>
               <span>·</span>
-              <span>${career.points} pts · ${career.wins} victorias · ${career.podiums} podios</span>
+              <span>${career.points} pts · ${career.wins}V · ${career.podiums}P</span>
             </div>
           </div>
-          <button type="button" class="apex-tool-btn" id="apex-m-close">Cerrar</button>
+          <div style="display:flex;gap:6px;flex-shrink:0">
+            ${latestNews ? '<button type="button" class="apex-tool-btn" id="apex-c-news" style="font-size:10.5px;padding:5px 9px;color:#fde047;border-color:rgba(250,204,21,0.4)">📰 Noticia</button>' : ''}
+            <button type="button" class="apex-tool-btn" id="apex-m-close" style="font-size:10.5px;padding:5px 9px">Cerrar</button>
+          </div>
         </div>
 
-        <div class="apex-career-shell">
-          <div class="apex-career-top">
-            <div class="apex-career-team">
-              <div class="apex-career-swatch" style="background:${escapeHtml(team.colors.primary)}"></div>
-              <div style="min-width:0">
-                <div style="font-size:15px;font-weight:700;color:#f8fafc">${escapeHtml(team.name)}</div>
-                <div style="font-size:11.5px;color:#94a3b8">${escapeHtml(team.category)} · Dorsal #${escapeHtml(team.colors.number)} · Rendimiento ${team.rating}/100</div>
-              </div>
-            </div>
-            <div class="apex-career-xp">
-              <div style="font-size:12px;color:#e2e8f0;font-weight:700">Nivel ${lvl} <span style="color:#64748b;font-weight:500">· ${xpInLevel}/150 XP</span></div>
-              <div class="apex-career-bar"><div style="width:${Math.max(4, xpPct)}%"></div></div>
-            </div>
-          </div>
-
+        <div class="apex-career-shell" style="gap:8px">
           ${offersHtml}
 
-          <div class="apex-career-assign">
-            <div style="min-width:0">
-              <div style="font-size:11px;color:#38bdf8;font-weight:700">Próxima sesión asignada por tu equipo</div>
-              <div class="apex-font-display" style="font-size:21px;font-weight:700;color:#f8fafc;margin-top:2px;display:flex;align-items:center;gap:8px">${renderFlagSvg(round.flagCode, round.country, 24, 17)}<span>${escapeHtml(round.country)} · ${escapeHtml(round.eventName)}</span></div>
-              <div class="apex-career-meta" style="margin-top:4px">
+          <div class="apex-wt-hero">
+            <div style="display:flex;flex-direction:column;align-items:center;gap:4px">
+              <div class="apex-wt-globe-wrap">
+                <canvas id="apex-earth-canvas" class="apex-wt-globe-canvas" width="158" height="158"></canvas>
+              </div>
+              <div style="font-size:10px;font-weight:700;color:#7dd3fc;text-align:center">🌍 Parada ${round.round}/${WORLD_TOUR_CALENDAR.length} · ${escapeHtml(round.country)}</div>
+            </div>
+
+            <div style="min-width:0;display:flex;flex-direction:column;gap:5px">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <span style="font-size:10px;color:#38bdf8;font-weight:800;text-transform:uppercase">${escapeHtml(round.seasonName)}</span>
+                <span style="font-size:9.5px;font-weight:800;padding:1px 6px;border-radius:4px;background:${diffCol}22;color:${diffCol};border:1px solid ${diffCol}55">N${round.diffLevel} · ${escapeHtml(round.diffLabel)}</span>
+              </div>
+              <div class="apex-font-display" style="font-size:clamp(17px,2.2vw,21px);font-weight:800;color:#f8fafc;display:flex;align-items:center;gap:7px;line-height:1.05">
+                ${renderFlagSvg(round.flagCode, round.country, 22, 15)}
+                <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(round.eventName)}</span>
+              </div>
+              <div class="apex-career-meta" style="font-size:10.5px">
                 <strong>${escapeHtml(stageLabel)}</strong>
                 <span>·</span>
                 <span>${getLightingLabel(round.lighting)}</span>
                 <span>·</span>
-                <span>${isPractice ? `2 vueltas · Meta ${fmtTime(round.targetLapMs)}` : `${round.laps} vueltas · ${round.aiCount} rivales · Meta Top ${round.targetPos}`}</span>
+                <span>${isPractice ? `2 vueltas · Meta ${fmtTime(round.targetLapMs)}` : `${round.laps} vueltas · ${round.aiCount} rivales · Top ${round.targetPos}`}</span>
               </div>
-              <div class="apex-career-steps">
-                <div class="apex-career-step ${career.practiceDone ? 'done' : 'active'}"><span>1. Práctica</span><span>${career.practiceDone ? '✓' : 'Ahora'}</span></div>
-                <div class="apex-career-step ${!isPractice ? 'active' : ''}"><span>2. Clasificación</span><span>${!isPractice ? 'Ahora' : 'Luego'}</span></div>
-                <div class="apex-career-step ${!isPractice ? 'active' : ''}"><span>3. Carrera</span><span>${!isPractice ? 'Ahora' : 'Luego'}</span></div>
+              <div class="apex-career-steps" style="margin-top:2px">
+                <div class="apex-career-step ${career.practiceDone ? 'done' : 'active'}" style="padding:4px 7px;font-size:10px"><span>1. Práctica</span><span>${career.practiceDone ? '✓' : 'Ahora'}</span></div>
+                <div class="apex-career-step ${!isPractice ? 'active' : ''}" style="padding:4px 7px;font-size:10px"><span>2. Clasif.</span><span>${!isPractice ? 'Ahora' : 'Luego'}</span></div>
+                <div class="apex-career-step ${!isPractice ? 'active' : ''}" style="padding:4px 7px;font-size:10px"><span>3. Carrera</span><span>${!isPractice ? 'Ahora' : 'Luego'}</span></div>
               </div>
-              <div style="margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-                <button type="button" class="apex-btn apex-btn-story" id="apex-c-play" style="padding:10px 18px;font-size:13.5px">${escapeHtml(ctaText)}</button>
-                <span style="font-size:11px;color:#64748b">Calendario oficial asignado automáticamente</span>
+              <div style="margin-top:4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <button type="button" class="apex-btn apex-btn-story" id="apex-c-play" style="padding:8px 16px;font-size:12.5px">${escapeHtml(ctaText)}</button>
+                <div class="apex-career-bar" style="flex:1;min-width:60px;height:6px"><div style="width:${Math.max(4, xpPct)}%"></div></div>
               </div>
-            </div>
-            <div class="apex-career-svg" aria-hidden="true">
-              <svg viewBox="0 0 88 64" width="100%" height="100%">
-                <path d="${svgPath}" fill="none" stroke="rgba(56,189,248,0.28)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
-                <path d="${svgPath}" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-              </svg>
             </div>
           </div>
 
-          ${recentHtml ? `<div style="display:flex;flex-direction:column;gap:6px"><div style="font-size:11.5px;color:#94a3b8;font-weight:700">Últimos resultados</div>${recentHtml}</div>` : ''}
-
-          <div style="display:flex;flex-direction:column;gap:7px">
-            <div style="font-size:11.5px;color:#94a3b8;font-weight:700">Calendario de la Gira Mundial</div>
-            <div class="apex-career-route">${calendarHtml}</div>
-          </div>
-
-          <div style="padding:10px 12px;border-radius:10px;background:#0d121b;border:1px dashed rgba(148,163,184,0.28);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-            <div>
-              <div style="font-size:12.5px;font-weight:700;color:#cbd5e1">Temporada 3 · Fórmula 1 — Próximamente</div>
-              <div style="font-size:11px;color:#64748b;margin-top:2px">El salto a Fórmula 1 (Veloce Scuderia F1, Apex Carbon Works F1 y Grandes Premios F1) se habilitará en una futura actualización.</div>
+          <div style="display:flex;flex-direction:column;gap:5px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <div style="font-size:10px;color:#94a3b8;font-weight:700;text-transform:uppercase">Calendario por dificultad (fácil → difícil)</div>
+              <span style="font-size:9.5px;color:#64748b">12 pistas · N1 a N6</span>
             </div>
-            <span style="font-size:11px;font-weight:700;color:#94a3b8;white-space:nowrap">Actualización futura</span>
+            <div style="display:flex;flex-direction:column;gap:6px">${calendarHtml}</div>
           </div>
 
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:4px;border-top:1px solid rgba(255,255,255,0.07)">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:4px;border-top:1px solid rgba(255,255,255,0.07)">
             ${resetHtml}
-            <span style="font-size:11px;color:#64748b">Tu progreso se guarda automáticamente en este dispositivo.</span>
+            <span style="font-size:10px;color:#64748b">Próximamente: Temporada Fórmula 1</span>
           </div>
         </div>
       </div>
     `;
+
+    startEarthGlobe(bd.querySelector('#apex-earth-canvas'), roundIdx);
+    const newsBtn = bd.querySelector('#apex-c-news');
+    if (newsBtn && latestNews) {
+      newsBtn.onclick = () => showCareerNewsFlash(latestNews);
+    }
 
     bd.querySelector('#apex-m-close').onclick = closeModal;
     bd.querySelector('#apex-c-play').onclick = startAssignedCareerSession;
@@ -3398,9 +3919,20 @@
       }
     };
 
+    let _storyTimer = null;
+    const scheduleStoryReplace = () => {
+      if (_storyTimer) return;
+      _storyTimer = setTimeout(() => {
+        _storyTimer = null;
+        const eng = getEngine();
+        if (eng && (eng.phase === 'racing' || eng.phase === 'countdown')) return;
+        replaceLegacyStoryPanel();
+      }, 220);
+    };
     try {
-      const obs = new MutationObserver(replaceLegacyStoryPanel);
+      const obs = new MutationObserver(scheduleStoryReplace);
       obs.observe(document.body, { childList: true, subtree: true });
+      scheduleStoryReplace();
     } catch {}
   }
 
