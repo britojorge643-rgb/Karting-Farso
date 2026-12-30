@@ -900,21 +900,21 @@ class StoryGlobeController {
     const isLandscape = width >= 540 && aspect >= 1.12;
     const isCompactH = height <= 470;
     const isMedH = height <= 640;
-    // Shift globe cleanly left into open stage beside the right Event Details card
-    const cardWidthEst = isCompactH ? 248 : isMedH ? 276 : Math.min(316, Math.max(256, width * 0.24));
-    const cardOffsetFrac = isLandscape ? Math.min(0.25, Math.max(0.13, (cardWidthEst * 0.52) / width)) : 0;
+    // Shift globe cleanly left into the enlarged open stage beside the slimmer Event Details card
+    const cardWidthEst = isCompactH ? 196 : isMedH ? 216 : Math.min(248, Math.max(210, width * 0.195));
+    const cardOffsetFrac = isLandscape ? Math.min(0.18, Math.max(0.08, (cardWidthEst * 0.46) / width)) : 0;
     const fovRad = THREE.MathUtils.degToRad(this.camera.fov);
-    const camZ = isLandscape ? (isCompactH ? 5.1 : 4.85) : 5.4;
+    const camZ = isLandscape ? (isCompactH ? 4.85 : 4.65) : 5.15;
     this.camera.position.z = camZ;
     const visibleH = 2 * Math.tan(fovRad / 2) * camZ;
     const visibleW = visibleH * aspect;
     this.stageGroup.position.x = isLandscape ? -visibleW * cardOffsetFrac : 0;
-    this.stageGroup.position.y = isLandscape ? (isCompactH ? 0.07 : 0.06) : 0.1;
-    // Fit comfortably in vertical space strictly between header and bottom track strip
-    const targetSpanFrac = isCompactH ? 0.50 : isMedH ? 0.54 : 0.56;
-    const byHeight = (visibleH * targetSpanFrac) / (this.globeRadius * 2.28);
-    const byWidth = (visibleW * (isLandscape ? 0.52 : 0.78)) / (this.globeRadius * 2.28);
-    const fitScale = Math.max(0.46, Math.min(1.08, Math.min(byHeight, byWidth)));
+    this.stageGroup.position.y = isLandscape ? (isCompactH ? 0.04 : 0.05) : 0.08;
+    // Enlarge Earth cleanly now that header, event card, and bottom strip cards are smaller
+    const targetSpanFrac = isCompactH ? 0.64 : isMedH ? 0.68 : 0.72;
+    const byHeight = (visibleH * targetSpanFrac) / (this.globeRadius * 2.22);
+    const byWidth = (visibleW * (isLandscape ? 0.62 : 0.86)) / (this.globeRadius * 2.22);
+    const fitScale = Math.max(0.54, Math.min(1.24, Math.min(byHeight, byWidth)));
     this.stageGroup.scale.setScalar(fitScale);
   }
 

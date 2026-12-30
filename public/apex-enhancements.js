@@ -2800,6 +2800,7 @@
   const CAREER_TEAMS = [
     {
       id: 'barrio_viejo',
+      contractLength: 2,
       tier: 1,
       name: 'Escudería Barrio Viejo',
       category: 'Karting Club · Último equipo',
@@ -2814,6 +2815,7 @@
     },
     {
       id: 'rapido_sur',
+      contractLength: 3,
       tier: 2,
       name: 'Rápido Sur Racing',
       category: 'Karting Regional',
@@ -2828,6 +2830,7 @@
     },
     {
       id: 'toro_norte',
+      contractLength: 4,
       tier: 3,
       name: 'Toro Norte FIA',
       category: 'Serie Internacional FIA',
@@ -2842,6 +2845,7 @@
     },
     {
       id: 'papaya_academy',
+      contractLength: 4,
       tier: 4,
       name: 'Papaya Junior Academy',
       category: 'Academia Fórmula',
@@ -2855,7 +2859,53 @@
       rating: 82,
     },
     {
+      id: 'andes_motorsport',
+      contractLength: 3,
+      tier: 2,
+      name: 'Andes Motorsport',
+      category: 'Karting Regional · Sudamérica',
+      pitch: 'Escudería emergente con gran tracción y frenada potente. Ideal para pelear victorias.',
+      goalText: 'Consolidarse en el Top 4 regional',
+      reqLevel: 1,
+      reqPoints: 12,
+      chassisBodyId: 'classic',
+      upgrades: { engine: 2, tires: 2, brakes: 3, chassis: 2 },
+      colors: { primary: '#dc2626', secondary: '#0b1933', accent: '#f8fafc', number: '18' },
+      rating: 61,
+    },
+    {
+      id: 'scuderia_alba',
+      contractLength: 4,
+      tier: 3,
+      name: 'Scuderia Alba Corse',
+      category: 'Serie Internacional FIA · Italia',
+      pitch: 'Estructura italiana legendaria de formación con chasis afilado y neumáticos blandos.',
+      goalText: 'Pelear victorias y poles en Europa',
+      reqLevel: 2,
+      reqPoints: 40,
+      chassisBodyId: 'enduro',
+      upgrades: { engine: 3, tires: 4, brakes: 2, chassis: 3 },
+      colors: { primary: '#b91c1c', secondary: '#1c1917', accent: '#facc15', number: '27' },
+      rating: 74,
+    },
+    {
+      id: 'silver_arrow_jr',
+      contractLength: 4,
+      tier: 4,
+      name: 'Silver Arrow Junior Team',
+      category: 'Academia Fórmula 1',
+      pitch: 'Programa oficial rumbo a la Fórmula 1 con motor de punta y telemetría de fábrica.',
+      goalText: 'Ganar el campeonato internacional antes de F1',
+      reqLevel: 4,
+      reqPoints: 85,
+      chassisBodyId: 'enduro',
+      upgrades: { engine: 4, tires: 3, brakes: 4, chassis: 3 },
+      colors: { primary: '#94a3b8', secondary: '#0f172a', accent: '#2dd4bf', number: '63' },
+      rating: 85,
+    },
+    {
       id: 'veloce_f1',
+      contractLength: 5,
       tier: 5,
       comingSoon: true,
       name: 'Veloce Scuderia F1',
@@ -2871,6 +2921,7 @@
     },
     {
       id: 'apex_works_f1',
+      contractLength: 5,
       tier: 6,
       comingSoon: true,
       name: 'Apex Carbon Works F1',
@@ -2923,7 +2974,10 @@
       podiums: 0,
       declinedOffers: [],
       results: [],
-      contractHistory: [{ teamId: 'barrio_viejo', round: 1 }],
+      contractTotalRaces: 2,
+      contractRacesLeft: 2,
+      signedTeams: ['barrio_viejo'],
+      contractHistory: [{ teamId: 'barrio_viejo', round: 1, races: 2 }],
     };
   }
 
@@ -2943,10 +2997,23 @@
         state.career = createFreshCareer();
       }
     }
+    const signedSet = new Set(['barrio_viejo']);
+    if (Array.isArray(state.career.signedTeams)) state.career.signedTeams.forEach((id) => signedSet.add(id));
+    if (Array.isArray(state.career.contractHistory)) state.career.contractHistory.forEach((c) => { if (c?.teamId) signedSet.add(c.teamId); });
+    if (state.career.teamId) signedSet.add(state.career.teamId);
+    state.career.signedTeams = Array.from(signedSet).filter((id) => CAREER_TEAMS.some((t) => t.id === id && !t.comingSoon));
     const curTeam = getCareerTeam(state.career.teamId);
     if (curTeam.comingSoon) {
       state.career.teamId = 'papaya_academy';
+      if (!state.career.signedTeams.includes('papaya_academy')) state.career.signedTeams.push('papaya_academy');
     }
+    if (typeof state.career.contractTotalRaces !== 'number' || state.career.contractTotalRaces < 1) {
+      state.career.contractTotalRaces = curTeam.contractLength || 3;
+    }
+    if (typeof state.career.contractRacesLeft !== 'number' || !Number.isFinite(state.career.contractRacesLeft)) {
+      state.career.contractRacesLeft = state.career.contractTotalRaces;
+    }
+    state.career.contractRacesLeft = Math.max(0, Math.min(state.career.contractTotalRaces, Math.round(state.career.contractRacesLeft)));
     if (state.career.roundIndex >= WORLD_TOUR_CALENDAR.length) {
       state.career.roundIndex = WORLD_TOUR_CALENDAR.length - 1;
       state.career.stage = 'race';
@@ -2970,54 +3037,105 @@
     return CAREER_TEAMS.find((t) => t.id === teamId) || CAREER_TEAMS[0];
   }
 
+  function getActiveSignedTeam() {
+    const career = ensureCareer();
+    return getCareerTeam(career?.teamId);
+  }
+
+  function getActiveSignedTeamName() {
+    return getActiveSignedTeam()?.name || '';
+  }
+
   function getLightingLabel(l) {
     if (l === 'night') return 'Nocturno';
     if (l === 'sunset') return 'Atardecer';
     return 'Día';
   }
 
+  function isContractWindowOpen(career) {
+    return (career.contractRacesLeft || 0) <= 0;
+  }
+
   function getAvailableContractOffers(career) {
+    if (!isContractWindowOpen(career)) return [];
     const curTeam = getCareerTeam(career.teamId);
     const lvl = getCareerLevel(career.xp);
-    const declined = Array.isArray(career.declinedOffers) ? career.declinedOffers : [];
-    const nextOnly = CAREER_TEAMS.find(
+    const eligible = CAREER_TEAMS.filter(
       (t) =>
         !t.comingSoon &&
-        t.tier === curTeam.tier + 1 &&
-        !declined.includes(t.id) &&
+        t.id !== curTeam.id &&
+        t.tier <= Math.min(4, curTeam.tier + 1) &&
         lvl >= t.reqLevel &&
         career.points >= t.reqPoints
     );
-    return nextOnly ? [nextOnly] : [];
+    // Always offer strong rival choices (and fallback to same-tier rivals so signing window always has real options)
+    const sorted = eligible.sort((a, b) => (b.tier - a.tier) || (b.rating - a.rating));
+    if (sorted.length >= 2) return sorted.slice(0, 3);
+    const extras = CAREER_TEAMS.filter((t) => !t.comingSoon && t.id !== curTeam.id && t.tier <= 2 && !sorted.some((s) => s.id === t.id));
+    return [...sorted, ...extras].slice(0, 3);
   }
 
-  function signCareerContract(teamId) {
-    const career = ensureCareer();
-    const target = CAREER_TEAMS.find((t) => t.id === teamId && !t.comingSoon);
+  function applyTeamToEngine(target) {
     if (!target) return;
-    career.teamId = target.id;
-    career.contractHistory = Array.isArray(career.contractHistory) ? career.contractHistory : [];
-    career.contractHistory.push({ teamId: target.id, round: Math.min(WORLD_TOUR_CALENDAR.length, career.roundIndex + 1) });
-    career.declinedOffers = (career.declinedOffers || []).filter((id) => id !== target.id);
-    saveCareer();
     const eng = getEngine();
     if (eng) {
       eng.customStyle = { ...target.colors };
       eng.upgrades = { ...target.upgrades };
     }
+    try {
+      playerDriverKey = '';
+      refreshPlayerCustomization();
+    } catch {}
+    try {
+      window.dispatchEvent(new CustomEvent('apex:team-changed', { detail: { team: target } }));
+    } catch {}
+  }
+
+  function switchCareerTeam(teamId, reopenMode = 'career') {
+    const career = ensureCareer();
+    if (!isContractWindowOpen(career)) {
+      try { window.__APEX_UI_SFX__?.playError?.(); } catch {}
+      showToast(`Contrato vigente: quedan ${career.contractRacesLeft} carrera(s) con ${getCareerTeam(career.teamId).name}.`);
+      return false;
+    }
+    return signCareerContract(teamId, reopenMode);
+  }
+
+  function signCareerContract(teamId, reopenMode = 'career') {
+    const career = ensureCareer();
+    const target = CAREER_TEAMS.find((t) => t.id === teamId && !t.comingSoon);
+    if (!target) return;
+    const isRenewal = target.id === career.teamId;
+    const term = Math.max(2, Number(target.contractLength) || 3);
+    career.teamId = target.id;
+    career.contractTotalRaces = term;
+    career.contractRacesLeft = term;
+    career.signedTeams = Array.isArray(career.signedTeams) ? career.signedTeams : ['barrio_viejo'];
+    if (!career.signedTeams.includes(target.id)) career.signedTeams.push(target.id);
+    career.contractHistory = Array.isArray(career.contractHistory) ? career.contractHistory : [];
+    career.contractHistory.push({ teamId: target.id, round: Math.min(WORLD_TOUR_CALENDAR.length, career.roundIndex + 1), races: term, renewal: isRenewal });
+    career.declinedOffers = [];
+    if (target.colors?.primary) {
+      state.suitColor = normalizeHexColor(target.colors.primary, state.suitColor);
+      try { persistCustomizationStorage(); } catch {}
+      try { updateHomeCustomUI(); } catch {}
+    }
+    saveCareer();
+    applyTeamToEngine(target);
     const pilotLabel = getSafePilotName();
-    showToast(`¡Contrato firmado con ${target.name}!`);
-    openCareerModal();
+    showToast(isRenewal ? `Renovaste con ${target.name} por ${term} carreras.` : `¡Contrato firmado con ${target.name} por ${term} carreras!`);
+    if (reopenMode === 'picker') openTeamPickerModal();
+    else if (reopenMode === 'career') openCareerModal();
     showCareerNewsFlash({
       mode: (career.contractHistory.length % 2 === 1) ? 'paper' : 'tv',
-      tag: 'FICHAJE BOMBA',
+      tag: isRenewal ? 'RENOVACIÓN OFICIAL' : 'FICHAJE BOMBA',
       icon: '✍️',
       accent: target.colors?.primary || '#dc2626',
       country: target.category || 'Gira Mundial',
-      headline: `${pilotLabel} firma con ${target.name}`,
-      sub: `${target.category} · Dorsal #${target.colors?.number || '07'} · Auto ${target.rating}/100`,
-      body: `El piloto ${pilotLabel} ha sellado su traspaso oficial a ${target.name}. ${target.pitch || 'Afrontará las próximas fechas con un kart renovado.'}`,
-      ticker: `FICHAJE OFICIAL • ${pilotLabel} ficha por ${target.name} • Dorsal #${target.colors?.number || '07'} • `,
+      headline: isRenewal ? `${pilotLabel} renueva con ${target.name}` : `${pilotLabel} firma con ${target.name}`,
+      sub: `Contrato por ${term} carreras · Dorsal #${target.colors?.number || '07'} · Auto ${target.rating}/100`,
+      body: `El piloto ${pilotLabel} ${isRenewal ? 'extiende su vínculo' : 'sella su traspaso oficial'} con ${target.name} por las próximas ${term} carreras. ${target.pitch || 'Afrontará las próximas fechas con un kart renovado.'}`,
+      ticker: `${isRenewal ? 'RENOVACIÓN' : 'FICHAJE OFICIAL'} • ${pilotLabel} con ${target.name} (${term} carreras) • Dorsal #${target.colors?.number || '07'} • Rumbo a la F1 • `,
     });
   }
 
@@ -3230,6 +3348,7 @@
     career.xp += xpGain;
     career.points += pts;
     career.racesCompleted += 1;
+    career.contractRacesLeft = Math.max(0, (Number(career.contractRacesLeft) || 0) - 1);
     if (position === 1) career.wins += 1;
     if (position <= 3) career.podiums += 1;
     // Desbloquea la pista para Carrera Rápida al completarla en Modo Historia
@@ -3339,8 +3458,8 @@
     const offersHtml = rep.newOffers && rep.newOffers.length
       ? `
         <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px">
-          <div style="font-size:12px;font-weight:700;color:#facc15">Nueva oferta de contrato disponible</div>
-          ${rep.newOffers.slice(0, 1).map((t) => `
+          <div style="font-size:12px;font-weight:700;color:#facc15">✍️ Contrato finalizado — elige tu próxima escudería (${rep.newOffers.length} ofertas)</div>
+          ${rep.newOffers.slice(0, 3).map((t) => `
             <div class="apex-career-offer">
               <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1">
                 <div class="apex-career-swatch" style="background:${escapeHtml(t.colors.primary)}"></div>
@@ -3815,7 +3934,146 @@
     window.addEventListener('keydown', keyHandler);
   }
   window.__APEX_SHOW_NEWS__ = showCareerNewsFlash;
+  window.__APEX_GET_LATEST_NEWS__ = getLatestNews;
   window.__APEX_ENH_CAREER_ACTIVE__ = Boolean(state.activeCareerSession);
+
+  function openTeamPickerModal() {
+    state.openModal = 'careerTeams';
+    const career = ensureCareer();
+    const lvl = getCareerLevel(career.xp);
+    const activeTeam = getCareerTeam(career.teamId);
+    const windowOpen = isContractWindowOpen(career);
+    const left = Math.max(0, Number(career.contractRacesLeft) || 0);
+    const total = Math.max(1, Number(career.contractTotalRaces) || activeTeam.contractLength || 3);
+    const done = Math.max(0, total - left);
+    const pct = Math.round((done / total) * 100);
+    const offers = windowOpen ? getAvailableContractOffers(career) : [];
+    const offerIds = new Set(offers.map((o) => o.id));
+    const bd = getModalBackdrop();
+    bd.classList.add('open');
+
+    const renderTeamCard = (t, status) => {
+      const isActive = status === 'active';
+      const isOffer = status === 'offer';
+      const isRenew = status === 'renew';
+      const isSoon = Boolean(t.comingSoon);
+      const borderCol = isActive ? '#fde047' : isOffer ? '#38bdf8' : isRenew ? '#4ade80' : 'rgba(148,163,184,0.22)';
+      const bg = isActive ? 'rgba(234,179,8,0.12)' : isOffer ? 'rgba(14,165,233,0.13)' : isRenew ? 'rgba(22,163,74,0.12)' : 'rgba(15,23,42,0.72)';
+      const term = t.contractLength || 3;
+      const badge = isActive
+        ? `<span style="font-size:9px;font-weight:900;color:#0f172a;background:#fde047;padding:2px 6px;border-radius:999px">CONTRATO · ${left}c</span>`
+        : isOffer
+          ? `<span style="font-size:9px;font-weight:900;color:#0f172a;background:#38bdf8;padding:2px 6px;border-radius:999px">OFERTA · ${term} CARRERAS</span>`
+          : isRenew
+            ? `<span style="font-size:9px;font-weight:900;color:#0f172a;background:#4ade80;padding:2px 6px;border-radius:999px">RENOVAR · ${term}c</span>`
+            : isSoon
+              ? '<span style="font-size:9px;font-weight:800;color:#f59e0b">PRÓX. F1</span>'
+              : `<span style="font-size:9px;font-weight:700;color:#94a3b8">${!windowOpen ? 'BLOQ. POR CONTRATO' : `Nv ${t.reqLevel} · ${t.reqPoints} pts`}</span>`;
+      const action = isOffer
+        ? `<button type="button" class="apex-btn apex-btn-amber" data-tp-sign="${escapeHtml(t.id)}" style="padding:6px 12px;font-size:11px">Firmar (${term}c)</button>`
+        : isRenew
+          ? `<button type="button" class="apex-tool-btn" data-tp-sign="${escapeHtml(t.id)}" style="padding:6px 11px;font-size:11px;color:#4ade80;border-color:rgba(74,222,128,0.5)">Renovar (${term}c)</button>`
+          : '';
+      return `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 11px;border-radius:10px;background:${bg};border:1px solid ${borderCol};opacity:${isSoon ? 0.72 : (!windowOpen && !isActive ? 0.72 : 1)}">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1">
+            <div style="width:14px;height:42px;border-radius:5px;flex-shrink:0;background:linear-gradient(180deg,${escapeHtml(t.colors.primary)} 0%,${escapeHtml(t.colors.secondary)} 75%,${escapeHtml(t.colors.accent)} 100%);border:1px solid rgba(255,255,255,0.28)"></div>
+            <div style="min-width:0;flex:1">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <span style="font-size:13px;font-weight:800;color:#f8fafc">${escapeHtml(t.name)}</span>
+                ${badge}
+              </div>
+              <div style="font-size:10.5px;color:#cbd5e1;margin-top:1px">${escapeHtml(t.category)} · #${escapeHtml(t.colors.number)} · Auto ${t.rating}/100</div>
+              <div style="font-size:10px;color:#94a3b8;margin-top:1px;line-height:1.25">${escapeHtml(t.pitch)}</div>
+            </div>
+          </div>
+          <div style="flex-shrink:0">${action}</div>
+        </div>
+      `;
+    };
+
+    const otherTeams = CAREER_TEAMS.filter((t) => t.id !== activeTeam.id && !offerIds.has(t.id));
+
+    bd.innerHTML = `
+      <div class="apex-modal apex-font-sans" style="max-width:650px;padding:14px 16px;max-height:92dvh;overflow-y:auto">
+        <div class="apex-modal-hdr" style="padding-bottom:8px;margin-bottom:10px">
+          <div style="min-width:0">
+            <div class="apex-font-display" style="font-size:20px;font-weight:700;color:#f8fafc">${windowOpen ? '✍️ Ventana de Fichajes Abierta' : 'Contrato Vigente'}</div>
+            <div style="font-size:11px;color:#94a3b8;margin-top:2px">${windowOpen ? 'Tu contrato terminó. Elige tu próximo equipo por varias carreras.' : `Tienes contrato con ${escapeHtml(activeTeam.name)} por ${left} carrera(s) más hasta la próxima firma.`}</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0">
+            <button type="button" class="apex-tool-btn" id="apex-tp-back" style="font-size:11px;padding:5px 10px">← Gira</button>
+            <button type="button" class="apex-tool-btn" id="apex-m-close" style="font-size:11px;padding:5px 10px">Cerrar</button>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <div style="padding:10px 12px;border-radius:10px;background:rgba(15,23,42,0.85);border:1px solid ${windowOpen ? 'rgba(56,189,248,0.45)' : 'rgba(250,204,21,0.4)'}">
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:800;margin-bottom:6px">
+              <span style="color:${windowOpen ? '#38bdf8' : '#fde047'}">${windowOpen ? 'CONTRATO COMPLETADO' : `CONTRATO ACTUAL · ${done} de ${total} carreras completadas`}</span>
+              <span style="color:#e2e8f0">Nv ${lvl} · ${career.points} pts</span>
+            </div>
+            <div style="height:7px;border-radius:999px;background:rgba(30,41,59,0.95);overflow:hidden">
+              <div style="width:${windowOpen ? 100 : Math.max(8, pct)}%;height:100%;background:${windowOpen ? 'linear-gradient(90deg,#38bdf8,#4ade80)' : 'linear-gradient(90deg,#eab308,#fde047)'};border-radius:999px"></div>
+            </div>
+          </div>
+          ${windowOpen ? `
+            <div style="display:flex;flex-direction:column;gap:6px">
+              <div style="font-size:10.5px;font-weight:800;color:#38bdf8;text-transform:uppercase;letter-spacing:0.06em">✍️ Elige tu próxima firma (${offers.length} ofertas)</div>
+              ${offers.map((t) => renderTeamCard(t, 'offer')).join('')}
+              ${renderTeamCard(activeTeam, 'renew')}
+            </div>
+          ` : `
+            <div style="display:flex;flex-direction:column;gap:6px">
+              <div style="font-size:10.5px;font-weight:800;color:#fde047;text-transform:uppercase;letter-spacing:0.06em">Tu escudería actual</div>
+              ${renderTeamCard(activeTeam, 'active')}
+            </div>
+          `}
+          ${otherTeams.length ? `
+            <div style="display:flex;flex-direction:column;gap:6px">
+              <div style="font-size:10.5px;font-weight:800;color:#94a3b8;text-transform:uppercase;letter-spacing:0.06em">Escuderías del campeonato y Fórmula 1</div>
+              ${otherTeams.map((t) => renderTeamCard(t, 'locked')).join('')}
+            </div>
+          ` : ''}
+        </div>
+      </div>
+    `;
+
+    bd.querySelector('#apex-m-close').onclick = closeModal;
+    bd.querySelector('#apex-tp-back').onclick = openCareerModal;
+    bd.querySelectorAll('[data-tp-sign]').forEach((btn) => {
+      btn.onclick = () => signCareerContract(btn.getAttribute('data-tp-sign'), 'picker');
+    });
+  }
+
+  window.__APEX_CAREER_TEAM_API__ = {
+    getTeams: () => CAREER_TEAMS.map((t) => ({ ...t })),
+    getSignedTeamIds: () => { const c = ensureCareer(); return Array.from(new Set(c.signedTeams || [c.teamId])); },
+    getActiveTeam: () => { const c = ensureCareer(); return { ...getCareerTeam(c.teamId) }; },
+    getContractStatus: () => {
+      const c = ensureCareer();
+      return {
+        racesLeft: Math.max(0, Number(c.contractRacesLeft) || 0),
+        totalRaces: Math.max(1, Number(c.contractTotalRaces) || 3),
+        windowOpen: isContractWindowOpen(c),
+        team: { ...getCareerTeam(c.teamId) },
+      };
+    },
+    getAvailableOffers: () => getAvailableContractOffers(ensureCareer()),
+    advanceContractRace: () => {
+      const c = ensureCareer();
+      c.racesCompleted = (Number(c.racesCompleted) || 0) + 1;
+      const before = Math.max(0, Number(c.contractRacesLeft) || 0);
+      c.contractRacesLeft = Math.max(0, before - 1);
+      saveCareer();
+      try {
+        window.dispatchEvent(new CustomEvent('apex:team-changed', { detail: { team: getCareerTeam(c.teamId), racesLeft: c.contractRacesLeft } }));
+      } catch {}
+      return { before, racesLeft: c.contractRacesLeft, windowJustOpened: before > 0 && c.contractRacesLeft === 0, windowOpen: isContractWindowOpen(c) };
+    },
+    switchTeam: (teamId) => switchCareerTeam(teamId, 'none'),
+    signTeam: (teamId) => signCareerContract(teamId, 'none'),
+    openTeamPicker: openTeamPickerModal,
+  };
 
   function openCareerModal() {
     state.openModal = 'career';
@@ -3853,13 +4111,15 @@
             </div>
             <div style="display:flex;gap:6px;flex-shrink:0">
               <button type="button" class="apex-tool-btn" data-decline-team="${escapeHtml(t.id)}">Rechazar</button>
-              <button type="button" class="apex-btn apex-btn-amber" data-sign-team="${escapeHtml(t.id)}" style="padding:8px 12px;font-size:12px">Firmar</button>
+              <button type="button" class="apex-btn apex-btn-amber" data-sign-team="${escapeHtml(t.id)}" style="padding:8px 12px;font-size:12px">Firmar (${t.contractLength || 3}c)</button>
             </div>
           </div>
         `).join('')
-      : (nextTeam
-          ? `<div style="font-size:11.5px;color:#94a3b8">Próximo contrato en la mira: <strong style="color:#e2e8f0">${escapeHtml(nextTeam.name)}</strong> (${escapeHtml(nextTeam.category)}) · Requiere Nivel ${nextTeam.reqLevel} y ${nextTeam.reqPoints} pts.</div>`
-          : `<div style="font-size:11.5px;color:#facc15">Ya corres en la categoría más alta disponible. La temporada de Fórmula 1 llegará en una futura actualización.</div>`);
+      : (!isContractWindowOpen(career)
+          ? `<div style="font-size:11.5px;color:#cbd5e1">Contrato vigente con <strong style="color:#fde047">${escapeHtml(team.name)}</strong>: quedan <strong style="color:#fff">${career.contractRacesLeft} carrera(s)</strong> para la próxima ventana de fichajes.</div>`
+          : (nextTeam
+              ? `<div style="font-size:11.5px;color:#94a3b8">Próxima categoría: <strong style="color:#e2e8f0">${escapeHtml(nextTeam.name)}</strong> (${escapeHtml(nextTeam.category)}) · Requiere Nivel ${nextTeam.reqLevel} y ${nextTeam.reqPoints} pts.</div>`
+              : `<div style="font-size:11.5px;color:#facc15">Ya corres en la categoría más alta disponible. La temporada de Fórmula 1 llegará en una futura actualización.</div>`));
 
     const diffBadgeColor = (lv) => lv <= 1 ? '#22c55e' : lv === 2 ? '#84cc16' : lv === 3 ? '#facc15' : lv === 4 ? '#fb923c' : lv === 5 ? '#f87171' : '#e879f9';
     const seasonGroups = [
@@ -3941,6 +4201,7 @@
             </div>
           </div>
           <div style="display:flex;gap:6px;flex-shrink:0">
+            <button type="button" class="apex-tool-btn" id="apex-c-teams" style="font-size:10.5px;padding:5px 9px;color:${isContractWindowOpen(career) ? '#4ade80' : '#fde047'};border-color:${isContractWindowOpen(career) ? 'rgba(74,222,128,0.55)' : 'rgba(250,204,21,0.45)'}">${isContractWindowOpen(career) ? '✍️ Firmar equipo' : `Contrato: ${career.contractRacesLeft}c`}</button>
             ${latestNews ? '<button type="button" class="apex-tool-btn" id="apex-c-news" style="font-size:10.5px;padding:5px 9px;color:#fde047;border-color:rgba(250,204,21,0.4)">📰 Noticia</button>' : ''}
             <button type="button" class="apex-tool-btn" id="apex-m-close" style="font-size:10.5px;padding:5px 9px">Cerrar</button>
           </div>
@@ -4007,6 +4268,8 @@
       newsBtn.onclick = () => showCareerNewsFlash(latestNews);
     }
 
+    const teamsBtn = bd.querySelector('#apex-c-teams');
+    if (teamsBtn) teamsBtn.onclick = openTeamPickerModal;
     bd.querySelector('#apex-m-close').onclick = closeModal;
     bd.querySelector('#apex-c-play').onclick = startAssignedCareerSession;
     bd.querySelectorAll('[data-sign-team]').forEach((btn) => {
@@ -6889,6 +7152,11 @@
   function upgradeAsphaltTextures(eng) {
     const tex = eng?.textures;
     if (!tex || !tex.asphaltMap || tex.__apexAsphaltUpgraded) return;
+    // Preserve high-res 1024px asphalt generated directly by the main engine
+    if ((tex.asphaltMap.image?.width || 0) >= 1024) {
+      tex.__apexAsphaltUpgraded = true;
+      return;
+    }
     tex.__apexAsphaltUpgraded = true;
 
     const maxAniso = Math.min(eng.renderer?.capabilities?.getMaxAnisotropy?.() || 8, 16);
@@ -7124,7 +7392,213 @@
     return c;
   }
 
-  function createRacingSuitCanvas(primaryRgb, accentRgb) {
+  function formatSuitTeamLines(teamName) {
+    const raw = String(teamName || '').trim().toUpperCase();
+    if (!raw) return ['APEX'];
+    // Clean redundant generic prefixes for punchier motorsport readability
+    const clean = raw
+      .replace(/^ESCUDER[IÍ]A\s+/i, '')
+      .replace(/\s+JUNIOR\s+TEAM$/i, ' JR TEAM')
+      .replace(/\s+JUNIOR\s+ACADEMY$/i, ' JR ACADEMY')
+      .replace(/\s+CARBON\s+WORKS\s+F1$/i, ' WORKS F1')
+      .trim();
+    const words = clean.split(/\s+/).filter(Boolean);
+    if (words.length <= 1) return [clean];
+    if (clean.length <= 12) return [clean];
+    let bestSplit = 1;
+    let bestDiff = Infinity;
+    for (let i = 1; i < words.length; i++) {
+      const l1 = words.slice(0, i).join(' ').length;
+      const l2 = words.slice(i).join(' ').length;
+      const diff = Math.abs(l1 - l2);
+      if (diff <= bestDiff) {
+        bestDiff = diff;
+        bestSplit = i;
+      }
+    }
+    return [words.slice(0, bestSplit).join(' '), words.slice(bestSplit).join(' ')];
+  }
+
+  function drawRoundedRectPath(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.lineTo(x + w - rr, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+    ctx.lineTo(x + w, y + h - rr);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+    ctx.lineTo(x + rr, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+    ctx.lineTo(x, y + rr);
+    ctx.quadraticCurveTo(x, y, x + rr, y);
+    ctx.closePath();
+  }
+
+  function createTeamSuitPatchCanvas(teamName, suitRgb, accentRgb, isBack, kartNumber) {
+    const W = 512;
+    const H = isBack ? 256 : 160;
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, W, H);
+
+    const lum = 0.299 * suitRgb.r + 0.587 * suitRgb.g + 0.114 * suitRgb.b;
+    const isLightSuit = lum > 175;
+    const panelBg = isLightSuit ? 'rgba(11, 17, 32, 0.94)' : 'rgba(248, 250, 252, 0.95)';
+    const textCol = isLightSuit ? '#f8fafc' : '#0f172a';
+    const subCol = isLightSuit ? '#cbd5e1' : '#334155';
+    const barCol = accentRgb
+      ? shadeRgb(accentRgb, 1.0, 0)
+      : (isLightSuit ? '#facc15' : '#dc2626');
+
+    const padX = isBack ? 18 : 16;
+    const padY = isBack ? 16 : 14;
+    const pw = W - padX * 2;
+    const ph = H - padY * 2;
+
+    // Stitched motorsport patch panel with sharp high-contrast backing
+    drawRoundedRectPath(ctx, padX, padY, pw, ph, isBack ? 22 : 16);
+    ctx.fillStyle = panelBg;
+    ctx.fill();
+    ctx.lineWidth = isBack ? 6 : 5;
+    ctx.strokeStyle = isLightSuit ? 'rgba(248,250,252,0.85)' : 'rgba(15,23,42,0.9)';
+    ctx.stroke();
+
+    // Accent racing stripe bars top & bottom
+    ctx.fillStyle = barCol;
+    ctx.fillRect(padX + 20, padY + (isBack ? 14 : 10), pw - 40, isBack ? 10 : 7);
+    ctx.fillRect(padX + 20, padY + ph - (isBack ? 24 : 17), pw - 40, isBack ? 10 : 7);
+
+    const lines = formatSuitTeamLines(teamName);
+    const maxTextW = pw - 52;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    if (isBack) {
+      // Subtle top eyebrow with dorsal number
+      const numLabel = kartNumber ? ` · #${String(kartNumber).padStart(2, '0')}` : '';
+      ctx.fillStyle = subCol;
+      ctx.font = '700 22px "Chakra Petch", sans-serif';
+      ctx.fillText(`ESCUDERÍA${numLabel}`, W / 2, padY + 46, maxTextW);
+
+      ctx.fillStyle = textCol;
+      if (lines.length === 1) {
+        let fSize = 68;
+        ctx.font = `italic 800 ${fSize}px "Chakra Petch", sans-serif`;
+        while (fSize > 34 && ctx.measureText(lines[0]).width > maxTextW) {
+          fSize -= 2;
+          ctx.font = `italic 800 ${fSize}px "Chakra Petch", sans-serif`;
+        }
+        ctx.fillText(lines[0], W / 2, padY + ph * 0.57, maxTextW);
+      } else {
+        let fSize = 54;
+        ctx.font = `italic 800 ${fSize}px "Chakra Petch", sans-serif`;
+        while (
+          fSize > 28 &&
+          (ctx.measureText(lines[0]).width > maxTextW || ctx.measureText(lines[1]).width > maxTextW)
+        ) {
+          fSize -= 2;
+          ctx.font = `italic 800 ${fSize}px "Chakra Petch", sans-serif`;
+        }
+        ctx.fillText(lines[0], W / 2, padY + ph * 0.48, maxTextW);
+        ctx.fillText(lines[1], W / 2, padY + ph * 0.72, maxTextW);
+      }
+    } else {
+      ctx.fillStyle = textCol;
+      if (lines.length === 1) {
+        let fSize = 52;
+        ctx.font = `italic 800 ${fSize}px "Chakra Petch", sans-serif`;
+        while (fSize > 26 && ctx.measureText(lines[0]).width > maxTextW) {
+          fSize -= 2;
+          ctx.font = `italic 800 ${fSize}px "Chakra Petch", sans-serif`;
+        }
+        ctx.fillText(lines[0], W / 2, H / 2, maxTextW);
+      } else {
+        let fSize = 40;
+        ctx.font = `italic 800 ${fSize}px "Chakra Petch", sans-serif`;
+        while (
+          fSize > 22 &&
+          (ctx.measureText(lines[0]).width > maxTextW || ctx.measureText(lines[1]).width > maxTextW)
+        ) {
+          fSize -= 2;
+          ctx.font = `italic 800 ${fSize}px "Chakra Petch", sans-serif`;
+        }
+        ctx.fillText(lines[0], W / 2, H * 0.39, maxTextW);
+        ctx.fillText(lines[1], W / 2, H * 0.65, maxTextW);
+      }
+    }
+    return c;
+  }
+
+  function buildTorsoPatchGeo(THREE, isBack) {
+    // Exact torso profile matched to getSharedRealisticDriverGeos().torsoPts, scaled (1.14, 1.0, 0.80)
+    const profile = [
+      [0.255, 0.146],
+      [0.315, 0.160],
+      [0.362, 0.152],
+      [0.395, 0.112],
+    ];
+    const sampleR = (y) => {
+      if (y <= profile[0][0]) return profile[0][1];
+      for (let i = 0; i < profile.length - 1; i++) {
+        const [y0, r0] = profile[i];
+        const [y1, r1] = profile[i + 1];
+        if (y <= y1) {
+          const t = (y - y0) / (y1 - y0);
+          return r0 + (r1 - r0) * t;
+        }
+      }
+      return profile[profile.length - 1][1];
+    };
+
+    const yMin = isBack ? 0.286 : 0.264;
+    const yMax = isBack ? 0.382 : 0.342;
+    const centerTheta = isBack ? Math.PI : 0;
+    const halfArc = isBack ? 0.66 : 0.56;
+    const radOffset = isBack ? 0.0075 : 0.011;
+    const sx = 1.14;
+    const sz = 0.80;
+    const rows = 8;
+    const cols = 16;
+
+    const positions = [];
+    const uvs = [];
+    const indices = [];
+
+    for (let i = 0; i <= rows; i++) {
+      const v = i / rows;
+      const y = yMin + (yMax - yMin) * v;
+      const r = sampleR(y) + radOffset;
+      for (let j = 0; j <= cols; j++) {
+        const u = j / cols;
+        const theta = centerTheta - halfArc + halfArc * 2 * u;
+        positions.push(r * Math.sin(theta) * sx, y, r * Math.cos(theta) * sz);
+        uvs.push(u, v);
+      }
+    }
+
+    const stride = cols + 1;
+    for (let i = 0; i < rows; i++) {
+      for (let j = 0; j < cols; j++) {
+        const a = i * stride + j;
+        const b = a + 1;
+        const c = a + stride;
+        const d = c + 1;
+        // Outward-facing winding: (dP/dtheta) x (dP/dy) = outward radial normal
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  function createRacingSuitCanvas(primaryRgb, accentRgb, teamName) {
     const c = document.createElement('canvas');
     c.width = 512;
     c.height = 512;
@@ -7154,7 +7628,7 @@
 
     // Center accent line if provided (muted so suit color stays dominant)
     if (accentRgb) {
-      ctx.globalAlpha = 0.38;
+      ctx.globalAlpha = 0.42;
       ctx.fillStyle = shadeRgb(accentRgb, 1.0, 0);
       ctx.fillRect(114, 0, 10, 512);
       ctx.fillRect(388, 0, 10, 512);
@@ -7174,14 +7648,16 @@
     ctx.fillRect(0, 72, 512, 4);
     ctx.fillRect(0, 382, 512, 4);
 
-    // Compact chest patch
-    ctx.fillStyle = isLight ? '#0f172a' : 'rgba(248,250,252,0.92)';
-    ctx.fillRect(280, 150, 66, 20);
+    // Compact chest badge (shows signed team short name when player, APEX otherwise)
+    const shortLines = formatSuitTeamLines(teamName);
+    const shortLabel = shortLines[0].slice(0, 12);
+    ctx.fillStyle = isLight ? '#0f172a' : 'rgba(248,250,252,0.94)';
+    ctx.fillRect(272, 146, 86, 24);
     ctx.fillStyle = isLight ? '#f8fafc' : '#0f172a';
     ctx.font = 'bold 11px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('APEX', 313, 160);
+    ctx.fillText(shortLabel, 315, 158, 78);
     return c;
   }
 
@@ -7629,12 +8105,14 @@
       eng.__apexWheelTex = { swTex, trTex };
     }
     if (!eng.__apexKartTexCache) eng.__apexKartTexCache = new Map();
-    const liveryKey = `${primaryRgb.r},${primaryRgb.g},${primaryRgb.b}|${accentRgb.r},${accentRgb.g},${accentRgb.b}`;
+    const isPlayerKart = Boolean(kartEntity?.state?.isPlayer);
+    const playerTeamName = isPlayerKart ? getActiveSignedTeamName() : '';
+    const liveryKey = `${primaryRgb.r},${primaryRgb.g},${primaryRgb.b}|${accentRgb.r},${accentRgb.g},${accentRgb.b}|${playerTeamName}`;
     let cachedLivery = eng.__apexKartTexCache.get(liveryKey);
     if (!cachedLivery) {
       const bodyTexNew = new ctors.CanvasTexture(createKartBodyStripeCanvas(primaryRgb, accentRgb));
       applySmoothTexSettings(bodyTexNew, maxAniso, true, 1, 1);
-      const suitTexNew = new ctors.CanvasTexture(createRacingSuitCanvas(primaryRgb, accentRgb));
+      const suitTexNew = new ctors.CanvasTexture(createRacingSuitCanvas(primaryRgb, accentRgb, playerTeamName));
       applySmoothTexSettings(suitTexNew, maxAniso, true, 1, 1);
       const helmetTexNew = new ctors.CanvasTexture(createAeroHelmetCanvas(primaryRgb, accentRgb));
       applySmoothTexSettings(helmetTexNew, maxAniso, true, 1, 1);
@@ -8460,8 +8938,13 @@
     const colDir = new THREE.Vector3(0, 0.495 - 0.128, 0.215 - 0.588).normalize();
     const wheelTiltX = Math.atan2(colDir.y, -colDir.z); // ~0.777 rad
 
+    const teamBackGeo = buildTorsoPatchGeo(THREE, true);
+    const teamFrontGeo = buildTorsoPatchGeo(THREE, false);
+
     realisticDriverGeoCache = {
       torsoGeo,
+      teamBackGeo,
+      teamFrontGeo,
       ribGeo,
       helmetShellGeo,
       chinBarGeo,
@@ -8537,7 +9020,7 @@
     mesh.quaternion.setFromUnitVectors(upAxis, dirVec);
   }
 
-  function getOrBuildDriverTextures(eng, suitRgb, helmetRgb, accentRgb) {
+  function getOrBuildDriverTextures(eng, suitRgb, helmetRgb, accentRgb, teamName = '', kartNumber = '') {
     const ctors = getThreeCtors(eng);
     if (!ctors) return null;
     const maxAniso = Math.min(eng.renderer?.capabilities?.getMaxAnisotropy?.() || 4, 8);
@@ -8547,11 +9030,13 @@
     const hRgb = helmetRgb || { r: 248, g: 250, b: 252 };
     const aRgb = accentRgb || null;
     const aKey = aRgb ? `${aRgb.r},${aRgb.g},${aRgb.b}` : 'none';
+    const cleanTeam = String(teamName || '').trim();
+    const numKey = cleanTeam ? String(kartNumber || '') : '';
 
-    const suitCacheKey = `suit2|${sRgb.r},${sRgb.g},${sRgb.b}|${aKey}`;
+    const suitCacheKey = `suit2|${sRgb.r},${sRgb.g},${sRgb.b}|${aKey}|${cleanTeam}`;
     let suitTex = eng.__apexKartTexCache.get(suitCacheKey);
     if (!suitTex) {
-      suitTex = new ctors.CanvasTexture(createRacingSuitCanvas(sRgb, aRgb));
+      suitTex = new ctors.CanvasTexture(createRacingSuitCanvas(sRgb, aRgb, cleanTeam));
       applySmoothTexSettings(suitTex, maxAniso, true, 1, 1);
       eng.__apexKartTexCache.set(suitCacheKey, suitTex);
     }
@@ -8564,19 +9049,42 @@
       eng.__apexKartTexCache.set(helmCacheKey, helmetTex);
     }
 
+    let teamBackTex = null;
+    let teamFrontTex = null;
+    if (cleanTeam) {
+      const bKey = `tpatchB|${cleanTeam}|${sRgb.r},${sRgb.g},${sRgb.b}|${aKey}|${numKey}`;
+      teamBackTex = eng.__apexKartTexCache.get(bKey);
+      if (!teamBackTex) {
+        teamBackTex = new ctors.CanvasTexture(createTeamSuitPatchCanvas(cleanTeam, sRgb, aRgb, true, numKey));
+        applySmoothTexSettings(teamBackTex, maxAniso, true, 1, 1);
+        teamBackTex.wrapS = 1001;
+        teamBackTex.wrapT = 1001;
+        eng.__apexKartTexCache.set(bKey, teamBackTex);
+      }
+      const fKey = `tpatchF|${cleanTeam}|${sRgb.r},${sRgb.g},${sRgb.b}|${aKey}`;
+      teamFrontTex = eng.__apexKartTexCache.get(fKey);
+      if (!teamFrontTex) {
+        teamFrontTex = new ctors.CanvasTexture(createTeamSuitPatchCanvas(cleanTeam, sRgb, aRgb, false, ''));
+        applySmoothTexSettings(teamFrontTex, maxAniso, true, 1, 1);
+        teamFrontTex.wrapS = 1001;
+        teamFrontTex.wrapT = 1001;
+        eng.__apexKartTexCache.set(fKey, teamFrontTex);
+      }
+    }
+
     const hLum = 0.299 * hRgb.r + 0.587 * hRgb.g + 0.114 * hRgb.b;
     const stripeHex = hLum > 195 ? 0x1e293b : 0xf8fafc;
     const sLum = 0.299 * sRgb.r + 0.587 * sRgb.g + 0.114 * sRgb.b;
     const trimHex = sLum > 195 ? 0x1e293b : 0x111827;
 
-    return { suitTex, helmetTex, stripeHex, trimHex };
+    return { suitTex, helmetTex, teamBackTex, teamFrontTex, stripeHex, trimHex };
   }
 
-  function buildRealisticDriver(eng, visual, suitRgb, helmetRgb, accentRgb) {
+  function buildRealisticDriver(eng, visual, suitRgb, helmetRgb, accentRgb, teamName = '', kartNumber = '') {
     const THREE = playerGlbCache?.THREE;
     if (!THREE || !visual?.chassisTiltGroup) return null;
     const geos = getSharedRealisticDriverGeos(THREE);
-    const texPack = getOrBuildDriverTextures(eng, suitRgb, helmetRgb, accentRgb);
+    const texPack = getOrBuildDriverTextures(eng, suitRgb, helmetRgb, accentRgb, teamName, kartNumber);
     if (!texPack) return null;
 
     // Materials: cloned per driver (suit + helmet + crown stripe), zero shadow casting for mobile FPS
@@ -8668,6 +9176,38 @@
 
     const torsoMesh = mk(geos.torsoGeo, suitMat);
     torsoPivot.add(torsoMesh);
+
+    const teamBackMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: texPack.teamBackTex || null,
+      roughness: 0.74,
+      metalness: 0.05,
+      transparent: true,
+      alphaTest: 0.25,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const teamBackMesh = mk(geos.teamBackGeo, teamBackMat);
+    teamBackMesh.name = 'apexDriverTeamBack';
+    teamBackMesh.visible = Boolean(texPack.teamBackTex);
+    torsoPivot.add(teamBackMesh);
+
+    const teamFrontMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: texPack.teamFrontTex || null,
+      roughness: 0.74,
+      metalness: 0.05,
+      transparent: true,
+      alphaTest: 0.25,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const teamFrontMesh = mk(geos.teamFrontGeo, teamFrontMat);
+    teamFrontMesh.name = 'apexDriverTeamFront';
+    teamFrontMesh.visible = Boolean(texPack.teamFrontTex);
+    torsoPivot.add(teamFrontMesh);
 
     const ribMesh = mk(geos.ribGeo, darkMat);
     torsoPivot.add(ribMesh);
@@ -8854,6 +9394,10 @@
       suitMat,
       helmetMat,
       stripeMat,
+      teamBackMesh,
+      teamFrontMesh,
+      teamBackMat,
+      teamFrontMat,
       leanZ: 0,
       leanX: 0,
       headYaw: 0,
@@ -8970,9 +9514,9 @@
     orientLimbSegment(drv.shinL, geos.kneeL, drv.bootL.position, tmp.vDir, geos.upAxis);
   }
 
-  function applyDistinctDriverColors(eng, visual, suitRgb, helmetRgb, accentRgb) {
+  function applyDistinctDriverColors(eng, visual, suitRgb, helmetRgb, accentRgb, teamName = '', kartNumber = '') {
     if (!visual?.chassisTiltGroup || (!suitRgb && !helmetRgb)) return;
-    const texPack = getOrBuildDriverTextures(eng, suitRgb, helmetRgb, accentRgb);
+    const texPack = getOrBuildDriverTextures(eng, suitRgb, helmetRgb, accentRgb, teamName, kartNumber);
     if (!texPack) return;
 
     if (visual.__apexRealisticDriver) {
@@ -8987,6 +9531,17 @@
 
       drv.stripeMat.color?.setHex?.(texPack.stripeHex);
       drv.stripeMat.needsUpdate = true;
+
+      if (drv.teamBackMesh && drv.teamBackMat) {
+        drv.teamBackMat.map = texPack.teamBackTex || null;
+        drv.teamBackMat.needsUpdate = true;
+        drv.teamBackMesh.visible = Boolean(texPack.teamBackTex);
+      }
+      if (drv.teamFrontMesh && drv.teamFrontMat) {
+        drv.teamFrontMat.map = texPack.teamFrontTex || null;
+        drv.teamFrontMat.needsUpdate = true;
+        drv.teamFrontMesh.visible = Boolean(texPack.teamFrontTex);
+      }
       return;
     }
 
@@ -9038,7 +9593,7 @@
     }
   }
 
-  function hideOldProceduralKartKeepDriver(eng, visual, glbRoot, suitRgb, helmetRgb) {
+  function hideOldProceduralKartKeepDriver(eng, visual, glbRoot, suitRgb, helmetRgb, accentRgb = null, teamName = '', kartNumber = '') {
     if (!visual) return;
     const tilt = visual.chassisTiltGroup;
 
@@ -9052,7 +9607,7 @@
     // Mount our new smooth realistic rounded racing driver (replacing the old boxy procedural driver completely!)
     if (tilt) {
       if (!visual.__apexRealisticDriver) {
-        buildRealisticDriver(eng, visual, suitRgb, helmetRgb, null);
+        buildRealisticDriver(eng, visual, suitRgb, helmetRgb, accentRgb, teamName, kartNumber);
       }
       if (visual.__apexRealisticDriver?.root) {
         visual.__apexRealisticDriver.root.visible = true;
@@ -9188,10 +9743,13 @@
         const kartNum = isPlayer ? state.kartNumber : (rivalStyle?.number || ((i % 99) + 1));
 
         // Update player customization live if already mounted and anything changed
+        const activeTeam = isPlayer ? getActiveSignedTeam() : null;
+        const activeTeamName = isPlayer ? (activeTeam?.name || '') : '';
+        const activeTeamAccent = isPlayer && activeTeam?.colors?.accent ? hexToRgbObj(activeTeam.colors.accent) : null;
         if (visual.__apexGlbApplied && visual.__apexGlbInstance) {
           if (isPlayer) {
             const wantBodyKey = `${state.kartNumber}|${state.kartColor}`;
-            const wantDrvKey = `${state.suitColor}|${state.helmetColor}`;
+            const wantDrvKey = `${state.suitColor}|${state.helmetColor}|${activeTeamName}|${state.kartNumber}`;
             if (playerBodyTexKey !== wantBodyKey || playerDriverKey !== wantDrvKey || visual.__apexGlbInstance.kartNumber !== state.kartNumber || visual.__apexGlbInstance.kartColor !== state.kartColor) {
               refreshPlayerCustomization();
             }
@@ -9206,10 +9764,10 @@
         try {
           const instance = buildGlbKartInstance(loaded, { isPlayer, kartNumber: kartNum, tintRgb: bodyRgb });
           visual.root.add(instance.glbRoot);
-          hideOldProceduralKartKeepDriver(eng, visual, instance.glbRoot, suitRgb, helmetRgb);
-          applyDistinctDriverColors(eng, visual, suitRgb, helmetRgb, null);
+          hideOldProceduralKartKeepDriver(eng, visual, instance.glbRoot, suitRgb, helmetRgb, activeTeamAccent, activeTeamName, kartNum);
+          applyDistinctDriverColors(eng, visual, suitRgb, helmetRgb, activeTeamAccent, activeTeamName, kartNum);
           if (isPlayer) {
-            playerDriverKey = `${state.suitColor}|${state.helmetColor}`;
+            playerDriverKey = `${state.suitColor}|${state.helmetColor}|${activeTeamName}|${state.kartNumber}`;
           }
           visual.__apexGlbApplied = true;
           visual.__apexGlbInstance = instance;
@@ -9246,8 +9804,11 @@
     const visual = playerEntity?.visual;
     if (!visual) return;
 
+    const activeTeam = getActiveSignedTeam();
+    const activeTeamName = activeTeam?.name || '';
+    const activeTeamAccent = activeTeam?.colors?.accent ? hexToRgbObj(activeTeam.colors.accent) : null;
     const wantBodyKey = `${state.kartNumber}|${state.kartColor}`;
-    const wantDrvKey = `${state.suitColor}|${state.helmetColor}`;
+    const wantDrvKey = `${state.suitColor}|${state.helmetColor}|${activeTeamName}|${state.kartNumber}`;
 
     // Update bodywork color & number plate on loaded GLB
     const inst = visual.__apexGlbInstance;
@@ -9274,14 +9835,16 @@
       }
     }
 
-    // Update driver suit & helmet colors live
+    // Update driver suit, team nameplates & helmet colors live
     try {
       applyDistinctDriverColors(
         eng,
         visual,
         hexToRgbObj(state.suitColor),
         hexToRgbObj(state.helmetColor),
-        null
+        activeTeamAccent,
+        activeTeamName,
+        state.kartNumber
       );
       playerDriverKey = wantDrvKey;
     } catch (err) {
