@@ -4,7 +4,7 @@
 // - Live mutations, WebSockets, Range audio streams, voice chat, and Firebase Auth/Firestore
 //   traffic always bypass cache.
 
-const STATIC_CACHE = 'apex-karting-static-v7';
+const STATIC_CACHE = 'apex-karting-static-v8';
 const ASSETS_CACHE = 'apex-karting-assets-v3';
 const CDN_CACHE = 'apex-karting-cdn-v3';
 const API_CACHE = 'apex-karting-api-v3';
