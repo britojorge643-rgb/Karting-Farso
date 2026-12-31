@@ -111,10 +111,10 @@
         pixelRatioCap: hw.isSoftwareGl ? 0.9 : (isTouch ? 0.9 : 1.0),
         minDynamicPr: 0.72,
         antialias: false,
-        shadows: false,
+        shadows: !hw.isSoftwareGl,
         shadowMapSize: 512,
-        shadowMapType: 0, // THREE.BasicShadowMap
-        cameraFar: 420,
+        shadowMapType: 1, // THREE.PCFShadowMap (keeps kart shadows on mobile)
+        cameraFar: 560,
         exposure: 1.08,
         globeTexWidth: 1024,
         globeClouds: false,
@@ -133,8 +133,7 @@
         minDynamicPr: 1.15,
         antialias: !hw.isSoftwareGl,
         shadows: !hw.isSoftwareGl,
-        shadowMapSize: hw.maxTex >= 4096 && !isTouch ? 2048 : 1024,
-        shadowMapType: 1, // THREE.PCFShadowMap
+        shadowMapSize: hw.maxTex >= 4096 && !isTouch ? 2048 : 1536, shadowMapType: 2, // THREE.PCFShadowMap
         cameraFar: 820,
         exposure: 1.06,
         globeTexWidth: 2048,
@@ -153,8 +152,7 @@
       minDynamicPr: 0.9,
       antialias: !hw.isSoftwareGl,
       shadows: !hw.isSoftwareGl,
-      shadowMapSize: 1024,
-      shadowMapType: 1, // THREE.PCFShadowMap
+      shadowMapSize: 1024, shadowMapType: 2, // THREE.PCFShadowMap
       cameraFar: 620,
       exposure: 1.06,
       globeTexWidth: 1536,
@@ -403,6 +401,15 @@
   }
   installGlobalGuards();
 
+  function getEnvBudget() {
+    if (activeTier === 'low') {
+      return { trees: 90, secondaryTreeShadows: false, hillSegs: 40, hillLayers: 1, flagShadows: false, skyW: 1024, skyH: 512, shadowsOnProps: false };
+    }
+    if (activeTier === 'high') {
+      return { trees: hw.isTouch ? 210 : 320, secondaryTreeShadows: !hw.isTouch, hillSegs: 72, hillLayers: 2, flagShadows: !hw.isTouch, skyW: hw.isTouch ? 1536 : 2048, skyH: hw.isTouch ? 768 : 1024, shadowsOnProps: true };
+    }
+    return { trees: hw.isTouch ? 140 : 210, secondaryTreeShadows: false, hillSegs: 56, hillLayers: 2, flagShadows: false, skyW: 1024, skyH: 512, shadowsOnProps: true };
+  }
   window.__APEX_QUALITY__ = {
     getHardware: () => ({ ...hw }),
     getPreference: () => pref,
@@ -411,6 +418,7 @@
     getState,
     getPixelRatio,
     getShadowConfig,
+    getEnvBudget,
     setPreference,
     applyToEngine,
     sampleFrame,
