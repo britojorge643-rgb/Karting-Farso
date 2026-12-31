@@ -18,6 +18,7 @@ const TRACK_GEO = {
   zuera: { lat: 41.8692, lon: -0.7885, city: 'Zaragoza', country: 'España', flagCode: 'es' },
   monaco: { lat: 43.7347, lon: 7.4206, city: 'Montecarlo', country: 'Mónaco', flagCode: 'mc' },
   silverstone: { lat: 52.0786, lon: -1.0169, city: 'Northamptonshire', country: 'Reino Unido', flagCode: 'gb' },
+  lampa: { lat: -33.2856, lon: -70.8758, city: 'Lampa', country: 'Chile', flagCode: 'cl' },
   km42: { lat: -33.4489, lon: -70.6693, city: 'Santiago', country: 'Chile', flagCode: 'cl' },
   spa: { lat: 50.4372, lon: 5.9714, city: 'Ardenas', country: 'Bélgica', flagCode: 'be' },
 };
@@ -781,7 +782,7 @@ class StoryGlobeController {
 
     // 5. Delicate orbital flight arcs connecting racing locations
     this.flightArcs = buildFlightArcs(this.globeRadius * 1.006, [
-      'valencia', 'lonato', 'kristianstad', 'monza', 'adria', 'genk', 'sarno', 'zuera', 'monaco', 'silverstone', 'km42', 'spa',
+      'valencia', 'lonato', 'lampa', 'kristianstad', 'monza', 'adria', 'genk', 'sarno', 'zuera', 'monaco', 'silverstone', 'km42', 'spa',
     ]);
     this.globeGroup.add(this.flightArcs);
 
