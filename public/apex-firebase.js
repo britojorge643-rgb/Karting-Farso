@@ -173,12 +173,15 @@ async function testConnection() {
   if (!db) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
+    if (typeof window.__APEX_CHECK_FIRESTORE_REACHABLE__ === 'function') {
+      const ok = await window.__APEX_CHECK_FIRESTORE_REACHABLE__(false);
+      if (!ok) return;
+    }
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      if (typeof navigator !== 'undefined' && navigator.onLine !== false) {
-        console.warn('Firebase connection check reported offline state.');
-      }
+    const msg = error instanceof Error ? error.message : String(error || '');
+    if (msg.includes('the client is offline') || msg.includes('unavailable') || msg.includes('Could not reach Cloud Firestore')) {
+      return;
     }
   }
 }
@@ -669,9 +672,9 @@ async function boot() {
       db = initializeFirestore(
         app,
         {
-          experimentalForceLongPolling: true,
-          experimentalAutoDetectLongPolling: false,
-          experimentalLongPollingOptions: { timeoutSeconds: 15 },
+          experimentalForceLongPolling: false,
+          experimentalAutoDetectLongPolling: true,
+          experimentalLongPollingOptions: { timeoutSeconds: 8 },
           ignoreUndefinedProperties: true,
         },
         cfg.firestoreDatabaseId
@@ -682,9 +685,8 @@ async function boot() {
     googleProvider = new GoogleAuthProvider();
     googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-    testConnection();
-
     onAuthStateChanged(auth, async (user) => {
+      if (user && user.emailVerified && typeof window.__APEX_CHECK_FIRESTORE_REACHABLE__ === 'function') { window.__APEX_CHECK_FIRESTORE_REACHABLE__(false).catch(() => {}); }
       currentUser = user || null;
       authReady = true;
       try {

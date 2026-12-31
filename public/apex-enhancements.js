@@ -191,7 +191,7 @@
     return [
       { id: 'km42', shortName: 'KM42', name: 'KM42', country: 'Chile', flagCode: 'cl' },
       { id: 'lampa', shortName: 'Lampa ROK Cup', name: 'Lampa Kart Center · ROK Cup', country: 'Chile', flagCode: 'cl' },
-      { id: 'lampa_kc2', shortName: 'Lampa KC 2', name: 'Lampa Kart Center · KC 2', country: 'Chile', flagCode: 'cl' },
+      { id: 'lampa_kc2', shortName: 'Lampa Diciembre', name: 'Lampa Kart Center · Diciembre', country: 'Chile', flagCode: 'cl' },
       { id: 'zuera', shortName: 'Zuera', name: 'Circuito Internacional de Zuera', country: 'España', flagCode: 'es', storyOnly: true },
       { id: 'lonato', shortName: 'Lonato', name: 'South Garda Karting', country: 'Italia', flagCode: 'it', storyOnly: true },
       { id: 'sarno', shortName: 'Sarno', name: 'Circuito Internazionale Napoli', country: 'Italia', flagCode: 'it', storyOnly: true },
@@ -3118,28 +3118,29 @@
   // Modo Historia: empieza en Chile y avanza a pistas internacionales famosas de karting.
   // Para agregar más pistas chilenas más adelante, insértalas justo después de la parada 1 (Chile).
   const WORLD_TOUR_CALENDAR = [
-    // Temporada 1 · Iniciación (Fácil → Media)
-    { round: 1, season: 1, diffLevel: 1, diffLabel: 'Fácil', seasonName: 'Temporada 1 · Iniciación', country: 'España', flagCode: 'es', city: 'Cheste', eventName: 'Open de Valencia', circuitId: 'valencia', lighting: 'day', laps: 2, aiCount: 6, difficulty: 'amateur', targetPos: 5, targetLapMs: 42000 },
-    { round: 2, season: 1, diffLevel: 1, diffLabel: 'Fácil', seasonName: 'Temporada 1 · Iniciación', country: 'Italia', flagCode: 'it', city: 'Lonato', eventName: 'South Garda Karting', circuitId: 'lonato', lighting: 'day', laps: 3, aiCount: 7, difficulty: 'amateur', targetPos: 5, targetLapMs: 39000 },
-    { round: 3, season: 1, diffLevel: 2, diffLabel: 'Media', seasonName: 'Temporada 1 · Iniciación', country: 'Chile', flagCode: 'cl', city: 'Lampa', eventName: 'ROK Cup Chile · Lampa', circuitId: 'lampa', lighting: 'day', laps: 3, aiCount: 7, difficulty: 'amateur', targetPos: 4, targetLapMs: 36500 },
-    { round: 4, season: 1, diffLevel: 2, diffLabel: 'Media', seasonName: 'Temporada 1 · Iniciación', country: 'Suecia', flagCode: 'se', city: 'Escania', eventName: 'Åsum Ring · Kristianstad', circuitId: 'kristianstad', lighting: 'day', laps: 3, aiCount: 7, difficulty: 'amateur', targetPos: 4, targetLapMs: 39500 },
-    { round: 5, season: 1, diffLevel: 2, diffLabel: 'Media', seasonName: 'Temporada 1 · Iniciación', country: 'Italia', flagCode: 'it', city: 'Lombardía', eventName: 'Masters de Monza', circuitId: 'monza', lighting: 'day', laps: 3, aiCount: 8, difficulty: 'amateur', targetPos: 4, targetLapMs: 37500 },
-    // Temporada 2 · Tour Internacional (Media-Alta → Difícil)
-    { round: 6, season: 2, diffLevel: 3, diffLabel: 'Media-Alta', seasonName: 'Temporada 2 · Tour Internacional', country: 'Italia', flagCode: 'it', city: 'Véneto', eventName: 'Adria Karting Raceway', circuitId: 'adria', lighting: 'night', laps: 3, aiCount: 9, difficulty: 'pro', targetPos: 4, targetLapMs: 39500 },
-    { round: 7, season: 2, diffLevel: 3, diffLabel: 'Media-Alta', seasonName: 'Temporada 2 · Tour Internacional', country: 'Bélgica', flagCode: 'be', city: 'Limburgo', eventName: 'Karting Genk', circuitId: 'genk', lighting: 'day', laps: 3, aiCount: 9, difficulty: 'pro', targetPos: 3, targetLapMs: 40500 },
-    { round: 8, season: 2, diffLevel: 4, diffLabel: 'Difícil', seasonName: 'Temporada 2 · Tour Internacional', country: 'Italia', flagCode: 'it', city: 'Sarno', eventName: 'Internacional de Nápoles', circuitId: 'sarno', lighting: 'sunset', laps: 3, aiCount: 10, difficulty: 'pro', targetPos: 3, targetLapMs: 41500 },
-    { round: 9, season: 2, diffLevel: 4, diffLabel: 'Difícil', seasonName: 'Temporada 2 · Tour Internacional', country: 'España', flagCode: 'es', city: 'Zaragoza', eventName: 'Internacional de Zuera', circuitId: 'zuera', lighting: 'day', laps: 3, aiCount: 10, difficulty: 'pro', targetPos: 3, targetLapMs: 43000 },
+    // Temporada 1 · Iniciación (Fácil → Medio)
+    { round: 1, season: 1, diffLevel: 1, diffLabel: 'Fácil', seasonName: 'Temporada 1 · Iniciación', country: 'Chile', flagCode: 'cl', city: 'Lampa', eventName: 'Lampa Diciembre', circuitId: 'lampa_kc2', lighting: 'day', laps: 2, aiCount: 6, difficulty: 'rookie', targetPos: 3, targetLapMs: 31500 },
+    { round: 2, season: 1, diffLevel: 2, diffLabel: 'Medio', seasonName: 'Temporada 1 · Iniciación', country: 'Chile', flagCode: 'cl', city: 'Lampa', eventName: 'Lampa ROK Cup', circuitId: 'lampa', lighting: 'day', laps: 3, aiCount: 7, difficulty: 'amateur', targetPos: 3, targetLapMs: 36500 },
+    { round: 3, season: 1, diffLevel: 2, diffLabel: 'Medio', seasonName: 'Temporada 1 · Iniciación', country: 'Italia', flagCode: 'it', city: 'Lonato', eventName: 'South Garda · Lonato', circuitId: 'lonato', lighting: 'day', laps: 3, aiCount: 7, difficulty: 'amateur', targetPos: 3, targetLapMs: 39000 },
+    { round: 4, season: 1, diffLevel: 2, diffLabel: 'Medio', seasonName: 'Temporada 1 · Iniciación', country: 'Suecia', flagCode: 'se', city: 'Escania', eventName: 'Åsum Ring · Kristianstad', circuitId: 'kristianstad', lighting: 'day', laps: 3, aiCount: 8, difficulty: 'amateur', targetPos: 3, targetLapMs: 39500 },
+    { round: 5, season: 1, diffLevel: 3, diffLabel: 'Medio-Alto', seasonName: 'Temporada 1 · Iniciación', country: 'Italia', flagCode: 'it', city: 'Véneto', eventName: 'Adria Karting Raceway', circuitId: 'adria', lighting: 'day', laps: 3, aiCount: 8, difficulty: 'amateur', targetPos: 3, targetLapMs: 39500 },
+    // Temporada 2 · Tour Internacional (Medio-Alto → Difícil)
+    { round: 6, season: 2, diffLevel: 3, diffLabel: 'Medio-Alto', seasonName: 'Temporada 2 · Tour Internacional', country: 'Bélgica', flagCode: 'be', city: 'Limburgo', eventName: 'Karting Genk', circuitId: 'genk', lighting: 'day', laps: 3, aiCount: 9, difficulty: 'pro', targetPos: 3, targetLapMs: 40500 },
+    { round: 7, season: 2, diffLevel: 3, diffLabel: 'Medio-Alto', seasonName: 'Temporada 2 · Tour Internacional', country: 'España', flagCode: 'es', city: 'Cheste', eventName: 'Open de Valencia', circuitId: 'valencia', lighting: 'day', laps: 3, aiCount: 9, difficulty: 'pro', targetPos: 3, targetLapMs: 42000 },
+    { round: 8, season: 2, diffLevel: 4, diffLabel: 'Difícil', seasonName: 'Temporada 2 · Tour Internacional', country: 'Italia', flagCode: 'it', city: 'Lombardía', eventName: 'Masters de Monza', circuitId: 'monza', lighting: 'day', laps: 4, aiCount: 10, difficulty: 'pro', targetPos: 3, targetLapMs: 37500 },
+    { round: 9, season: 2, diffLevel: 4, diffLabel: 'Difícil', seasonName: 'Temporada 2 · Tour Internacional', country: 'Italia', flagCode: 'it', city: 'Sarno', eventName: 'Internacional de Nápoles', circuitId: 'sarno', lighting: 'sunset', laps: 4, aiCount: 10, difficulty: 'pro', targetPos: 3, targetLapMs: 41500 },
+    { round: 10, season: 2, diffLevel: 4, diffLabel: 'Difícil', seasonName: 'Temporada 2 · Tour Internacional', country: 'Mónaco', flagCode: 'mc', city: 'Montecarlo', eventName: 'Clásico de Montecarlo', circuitId: 'monaco', lighting: 'day', laps: 4, aiCount: 11, difficulty: 'pro', targetPos: 3, targetLapMs: 42000 },
     // Temporada 3 · Élite Mundial (Muy Difícil → Leyenda)
-    { round: 10, season: 3, diffLevel: 5, diffLabel: 'Muy Difícil', seasonName: 'Temporada 3 · Élite Mundial', country: 'Mónaco', flagCode: 'mc', city: 'Montecarlo', eventName: 'Clásico de Montecarlo', circuitId: 'monaco', lighting: 'day', laps: 3, aiCount: 11, difficulty: 'pro', targetPos: 2, targetLapMs: 42000 },
-    { round: 11, season: 3, diffLevel: 5, diffLabel: 'Muy Difícil', seasonName: 'Temporada 3 · Élite Mundial', country: 'Reino Unido', flagCode: 'gb', city: 'Northampton', eventName: 'Copa Silverstone', circuitId: 'silverstone', lighting: 'sunset', laps: 4, aiCount: 12, difficulty: 'pro', targetPos: 2, targetLapMs: 45500 },
-    { round: 12, season: 3, diffLevel: 6, diffLabel: 'Experto', seasonName: 'Temporada 3 · Élite Mundial', country: 'Chile', flagCode: 'cl', city: 'KM42', eventName: 'Desafío Chile · KM42', circuitId: 'km42', lighting: 'sunset', laps: 4, aiCount: 13, difficulty: 'pro', targetPos: 2, targetLapMs: 43500 },
-    { round: 13, season: 3, diffLevel: 6, diffLabel: 'Leyenda', seasonName: 'Temporada 3 · Élite Mundial', country: 'Bélgica', flagCode: 'be', city: 'Ardenas', eventName: 'Gran Final en Spa', circuitId: 'spa', lighting: 'sunset', laps: 4, aiCount: 14, difficulty: 'pro', targetPos: 1, targetLapMs: 48500 },
-  ]
+    { round: 11, season: 3, diffLevel: 5, diffLabel: 'Muy Difícil', seasonName: 'Temporada 3 · Élite Mundial', country: 'España', flagCode: 'es', city: 'Zaragoza', eventName: 'Internacional de Zuera', circuitId: 'zuera', lighting: 'day', laps: 4, aiCount: 11, difficulty: 'pro', targetPos: 3, targetLapMs: 43000 },
+    { round: 12, season: 3, diffLevel: 6, diffLabel: 'Experto', seasonName: 'Temporada 3 · Élite Mundial', country: 'Chile', flagCode: 'cl', city: 'KM42', eventName: 'Desafío Chile · KM42', circuitId: 'km42', lighting: 'sunset', laps: 4, aiCount: 12, difficulty: 'fia', targetPos: 3, targetLapMs: 43500 },
+    { round: 13, season: 3, diffLevel: 6, diffLabel: 'Experto', seasonName: 'Temporada 3 · Élite Mundial', country: 'Reino Unido', flagCode: 'gb', city: 'Northampton', eventName: 'Copa Silverstone', circuitId: 'silverstone', lighting: 'sunset', laps: 5, aiCount: 13, difficulty: 'fia', targetPos: 3, targetLapMs: 45500 },
+    { round: 14, season: 3, diffLevel: 6, diffLabel: 'Final · Leyenda', seasonName: 'Temporada 3 · Élite Mundial', country: 'Bélgica', flagCode: 'be', city: 'Ardenas', eventName: 'Gran Final en Spa', circuitId: 'spa', lighting: 'sunset', laps: 5, aiCount: 14, difficulty: 'fia', targetPos: 3, targetLapMs: 48500 },
+  ];
 
   function createFreshCareer() {
     return {
       version: 1,
-      calendarVersion: 2,
+      calendarVersion: 3,
       xp: 0,
       points: 0,
       teamId: 'barrio_viejo',
@@ -3165,8 +3166,8 @@
       const saved = safeReadJson(STORAGE_CAREER, null);
       if (saved && saved.version === 1 && typeof saved.roundIndex === 'number') {
         state.career = { ...createFreshCareer(), ...saved };
-        if (saved.calendarVersion !== 2) {
-          state.career.calendarVersion = 2;
+        if (saved.calendarVersion !== 3) {
+          state.career.calendarVersion = 3;
           state.career.roundIndex = 0;
           state.career.stage = 'practice';
           state.career.practiceDone = false;
@@ -3530,8 +3531,9 @@
     career.contractRacesLeft = Math.max(0, (Number(career.contractRacesLeft) || 0) - 1);
     if (position === 1) career.wins += 1;
     if (position <= 3) career.podiums += 1;
-    // Desbloquea la pista para Carrera Rápida al completarla en Modo Historia
-    markStoryUnlocked(round.circuitId);
+    // Registra progreso del capítulo en la campaña independiente (desbloquea siguiente SOLO en Top 3)
+    const _chRes = (typeof window.__APEX_RECORD_STORY_RESULT__ === 'function') ? window.__APEX_RECORD_STORY_RESULT__(round.circuitId, position, bestMs) : { unlockedNew: position <= 3 };
+    if (_chRes?.unlockedNew) { try { showToast('¡Nueva pista desbloqueada! ' + (_chRes.unlockedName || '')); } catch {} }
     career.results = Array.isArray(career.results) ? career.results : [];
     career.results.push({
       round: round.round,
@@ -3551,8 +3553,8 @@
       career.champion = true;
     }
 
-    // Advance automatically to next global stop (if not yet finished championship)
-    if (!isFinalRound) {
+    // Advance to next chapter ONLY when finishing in Top 3
+    if (!isFinalRound && position <= 3) {
       career.roundIndex = sess.roundIndex + 1;
       career.stage = 'practice';
       career.practiceDone = false;
@@ -4269,7 +4271,8 @@
     const nextTeam = CAREER_TEAMS.find((t) => !t.comingSoon && t.tier > team.tier) || null;
     const svgPath = CAREER_TRACK_SVGS[round.circuitId] || CAREER_TRACK_SVGS.valencia;
     const isPractice = career.stage !== 'race';
-    const stageLabel = isPractice ? 'Entrenamiento libre' : 'Clasificación y carrera oficial';
+    const _stTop = (typeof window.__APEX_GET_STORY_STATE__ === 'function') ? window.__APEX_GET_STORY_STATE__() : { unlockedCount: roundIdx + 1 };
+    const stageLabel = `MODO HISTORIA · Capítulo ${Math.min(WORLD_TOUR_CALENDAR.length, _stTop.unlockedCount || 1)} de ${WORLD_TOUR_CALENDAR.length} · ` + (isPractice ? 'Entrenamiento libre' : 'Carrera oficial');
     const ctaText = career.champion
       ? 'Volver a correr la final en Spa'
       : isPractice
@@ -4311,15 +4314,18 @@
     const calendarHtml = seasonGroups.map((sg) => {
       const stops = WORLD_TOUR_CALENDAR.filter((r) => r.season === sg.id).map((r) => {
         const i = r.round - 1;
-        const done = i < career.roundIndex || (career.champion && i === WORLD_TOUR_CALENDAR.length - 1);
-        const current = !career.champion && i === career.roundIndex;
+        const _st = (typeof window.__APEX_GET_STORY_STATE__ === 'function') ? window.__APEX_GET_STORY_STATE__() : { unlockedCount: career.roundIndex + 1, results: {} };
+        const _rr = _st.results?.[r.circuitId] || null;
+        const done = (_rr && _rr.bestPos <= 3) || i < (_st.unlockedCount - 1) || (career.champion && i === WORLD_TOUR_CALENDAR.length - 1);
+        const locked = i >= Math.max(_st.unlockedCount || 1, career.roundIndex + 1);
+        const current = !locked && !career.champion && i === Math.min(WORLD_TOUR_CALENDAR.length - 1, Math.max(0, (_st.unlockedCount || 1) - 1));
         const cls = done ? 'apex-career-stop done' : current ? 'apex-career-stop current' : 'apex-career-stop';
         const flag = renderFlagSvg(r.flagCode, r.country, 15, 10);
         const dc = diffBadgeColor(r.diffLevel);
         return `
-          <div class="${cls}">
+          <div class="${cls}" style="${locked ? 'opacity:0.6;filter:grayscale(0.55)' : ''}">
             <div class="stop-num" style="display:flex;align-items:center;justify-content:space-between;gap:4px">
-              <span style="display:inline-flex;align-items:center;gap:4px;min-width:0">${flag}<span>${done ? '✓ ' : ''}${String(r.round).padStart(2, '0')}</span></span>
+              <span style="display:inline-flex;align-items:center;gap:4px;min-width:0">${flag}<span>${locked ? '🔒 ' : done ? '✓ ' : ''}Cap. ${r.round}${_rr ? ' · ' + _rr.bestPos + '°' : ''}</span></span>
               <span style="font-size:9px;font-weight:800;padding:1px 5px;border-radius:4px;background:${dc}22;color:${dc};border:1px solid ${dc}55">N${r.diffLevel}</span>
             </div>
             <div style="font-weight:${current ? 700 : 600};margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${current ? '#fff' : done ? '#cbd5e1' : '#94a3b8'}">${escapeHtml(r.eventName)}</div>
