@@ -15,6 +15,14 @@
     if (typeof path !== 'string' || /^https?:\/\//i.test(path)) return path;
     return `${APEX_API_BASE}${path.startsWith('/') ? path : '/' + path}`;
   }
+  function apiFetch(path, opts) {
+    const fullUrl = apiUrl(path);
+    console.log('[Apex API] fetch:', fullUrl);
+    return fetch(fullUrl, opts).catch((err) => {
+      console.log('[Apex API] Error fetch:', fullUrl, err?.message || err);
+      throw err;
+    });
+  }
   function setLoadingText(msg) {
     if (typeof window.__APEX_SET_LOADING_TEXT__ === 'function') {
       window.__APEX_SET_LOADING_TEXT__(msg);
@@ -1921,7 +1929,7 @@
     try {
       for (const item of queue) {
         try {
-          const res = await fetch(apiUrl('/api/records'), {
+          const res = await apiFetch('/api/records', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(item),
@@ -1961,7 +1969,7 @@
     }
     if (!isBrowserOnline()) return;
     try {
-      const res = await fetch(apiUrl(`/api/records?pilotName=${encodeURIComponent(name)}`));
+      const res = await apiFetch(`/api/records?pilotName=${encodeURIComponent(name)}`);
       if (!res.ok) return;
       const data = await res.json();
       if (data && data.offline) return;
@@ -2014,7 +2022,7 @@
       queuePendingRecord(body);
     } else {
       try {
-        const res = await fetch(apiUrl('/api/records'), {
+        const res = await apiFetch('/api/records', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
@@ -2108,7 +2116,7 @@
     }
     if (!isBrowserOnline()) return;
     try {
-      const res = await fetch(apiUrl('/api/tracks'), { cache: 'no-store' });
+      const res = await apiFetch('/api/tracks', { cache: 'no-store' });
       if (!res.ok) return;
       const data = await res.json();
       if (data && data.offline) return;
@@ -4769,7 +4777,7 @@
         const qs = cid === 'global'
           ? `/api/records?pilotName=${encodeURIComponent(state.pilotName || '')}`
           : `/api/records?circuitId=${encodeURIComponent(cid)}&pilotName=${encodeURIComponent(state.pilotName || '')}`;
-        const res = await fetch(apiUrl(qs), { cache: 'no-store' });
+        const res = await apiFetch(qs, { cache: 'no-store' });
         if (res.ok) {
           hadAnySource = true;
           const data = await res.json();
@@ -4931,7 +4939,7 @@
   async function checkCreatorSession() {
     try {
       const headers = state.creatorToken ? { Authorization: `Bearer ${state.creatorToken}` } : {};
-      const res = await fetch(apiUrl('/api/creator/me'), { headers, credentials: 'include' });
+      const res = await apiFetch('/api/creator/me', { headers, credentials: 'include' });
       const data = await res.json();
       if (data.authenticated) {
         state.creatorEmail = data.email || '';
@@ -4979,7 +4987,7 @@
       const err = bd.querySelector('#apex-c-err');
       err.textContent = '';
       try {
-        const res = await fetch(apiUrl('/api/creator/login'), {
+        const res = await apiFetch('/api/creator/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
@@ -5011,7 +5019,7 @@
     }
     try {
       const headers = state.creatorToken ? { Authorization: `Bearer ${state.creatorToken}` } : {};
-      const res = await fetch(apiUrl('/api/download-game'), { headers, credentials: 'include', cache: 'no-store' });
+      const res = await apiFetch('/api/download-game', { headers, credentials: 'include', cache: 'no-store' });
       if (res.status === 401) {
         state.creatorToken = '';
         sessionStorage.removeItem(STORAGE_CREATOR_TOKEN);
@@ -5504,7 +5512,7 @@
 
     bd.querySelector('#apex-c-dl').onclick = () => downloadGameHtml(bd);
     bd.querySelector('#apex-c-logout').onclick = async () => {
-      await fetch(apiUrl('/api/creator/logout'), { method: 'POST', credentials: 'include' });
+      await apiFetch('/api/creator/logout', { method: 'POST', credentials: 'include' });
       state.creatorToken = '';
       state.creatorEmail = '';
       sessionStorage.removeItem(STORAGE_CREATOR_TOKEN);
@@ -5521,7 +5529,7 @@
         b.onclick = async () => {
           const id = b.getAttribute('data-ed-del');
           const headers = state.creatorToken ? { Authorization: `Bearer ${state.creatorToken}` } : {};
-          const res = await fetch(apiUrl(`/api/tracks/${encodeURIComponent(id)}`), { method: 'DELETE', headers, credentials: 'include' });
+          const res = await apiFetch(`/api/tracks/${encodeURIComponent(id)}`, { method: 'DELETE', headers, credentials: 'include' });
           if (res.status === 401) {
             state.creatorToken = '';
             sessionStorage.removeItem(STORAGE_CREATOR_TOKEN);
@@ -5555,7 +5563,7 @@
         'Content-Type': 'application/json',
         ...(state.creatorToken ? { Authorization: `Bearer ${state.creatorToken}` } : {}),
       };
-      const res = await fetch(apiUrl('/api/tracks'), {
+      const res = await apiFetch('/api/tracks', {
         method: 'POST',
         headers,
         credentials: 'include',
@@ -5661,6 +5669,7 @@
 
   function ensureWs() {
     if (state.ws && (state.ws.readyState === 0 || state.ws.readyState === 1)) return state.ws;
+    console.log('[Apex WS] Conectando a:', APEX_WS_URL);
     const ws = new WebSocket(APEX_WS_URL);
     state.onlineStatus = 'connecting';
     state.ws = ws;
@@ -5668,6 +5677,7 @@
     setLoadingText('Conectando al servidor...');
 
     ws.onopen = () => {
+      console.log('[Apex WS] Conectado:', APEX_WS_URL);
       openedOnce = true;
       if (state.wsRetryTimer) { clearTimeout(state.wsRetryTimer); state.wsRetryTimer = null; }
       state.onlineStatus = 'connected';
@@ -5746,13 +5756,15 @@
       }, 3000);
       if (state.openModal === 'online') renderOnlineModal(getModalBackdrop());
     };
-    ws.onerror = () => {
+    ws.onerror = (ev) => {
+      console.log('[Apex WS] Error en:', APEX_WS_URL, ev);
       scheduleWsRetry();
       if (state.onlineBusy) {
         setOnlineError('Conectando al servidor...', false);
       }
     };
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
+      console.log('[Apex WS] Cerrado:', APEX_WS_URL, { code: ev?.code, reason: ev?.reason, wasClean: ev?.wasClean });
       const wasBusy = state.onlineBusy;
       state.ws = null;
       disableVoiceChat(true);
@@ -5831,7 +5843,7 @@
       return;
     }
     try {
-      const res = await fetch(apiUrl('/api/online/rooms'), { cache: 'no-store' });
+      const res = await apiFetch('/api/online/rooms', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         state.onlineRoomsList = Array.isArray(data.rooms) ? data.rooms : [];
