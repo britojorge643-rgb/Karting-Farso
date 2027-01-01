@@ -19,6 +19,7 @@ const TRACK_GEO = {
   monaco: { lat: 43.7347, lon: 7.4206, city: 'Montecarlo', country: 'Mónaco', flagCode: 'mc' },
   silverstone: { lat: 52.0786, lon: -1.0169, city: 'Northamptonshire', country: 'Reino Unido', flagCode: 'gb' },
   lampa: { lat: -33.2856, lon: -70.8758, city: 'Lampa', country: 'Chile', flagCode: 'cl' },
+  lampa_kc2: { lat: -33.2450, lon: -70.8550, city: 'Lampa Diciembre', country: 'Chile', flagCode: 'cl' },
   km42: { lat: -33.4489, lon: -70.6693, city: 'Santiago', country: 'Chile', flagCode: 'cl' },
   spa: { lat: 50.4372, lon: 5.9714, city: 'Ardenas', country: 'Bélgica', flagCode: 'be' },
 };
@@ -488,8 +489,8 @@ function buildPinGroup(radius) {
   innerDot.position.set(0, 0, 0.168);
   bodyGroup.add(innerDot);
 
-  // Scale slightly proportional to globe radius
-  pinGroup.scale.setScalar(radius / 1.55);
+  // Scale proportional to globe radius (boosted slightly so the pin stands out clearly)
+  pinGroup.scale.setScalar((radius / 1.55) * 1.24);
   pinGroup.add(bodyGroup);
   return { pinGroup, bodyGroup, rings, glowTex };
 }
@@ -616,6 +617,15 @@ class StoryGlobeController {
     this.canvas.style.touchAction = 'none';
     this.canvas.style.cursor = 'grab';
     this.container.appendChild(this.canvas);
+
+    // Projected floating 📍 indicator synced to the active track pin
+    this._pinLabelVec = new THREE.Vector3();
+    this._pinWorldNorm = new THREE.Vector3();
+    this._camDir = new THREE.Vector3();
+    this.pinBadge = document.createElement('div');
+    this.pinBadge.setAttribute('aria-hidden', 'true');
+    this.pinBadge.style.cssText = 'position:absolute;left:0;top:0;z-index:3;pointer-events:none;transform:translate(-50%,-100%);display:none;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;background:rgba(10,16,30,0.88);border:1.5px solid rgba(248,113,113,0.82);box-shadow:0 6px 18px rgba(0,0,0,0.58),0 0 14px rgba(239,68,68,0.4);color:#fef2f2;font:700 11px/1.1 "Plus Jakarta Sans",sans-serif;white-space:nowrap;letter-spacing:0.02em;backdrop-filter:blur(6px);';
+    this.container.appendChild(this.pinBadge);
 
     // WebGL context loss guard
     this._onContextLost = (e) => {
@@ -782,7 +792,7 @@ class StoryGlobeController {
 
     // 5. Delicate orbital flight arcs connecting racing locations
     this.flightArcs = buildFlightArcs(this.globeRadius * 1.006, [
-      'valencia', 'lonato', 'lampa', 'kristianstad', 'monza', 'adria', 'genk', 'sarno', 'zuera', 'monaco', 'silverstone', 'km42', 'spa',
+      'lampa_kc2', 'lampa', 'lonato', 'kristianstad', 'adria', 'genk', 'valencia', 'monza', 'sarno', 'monaco', 'zuera', 'km42', 'silverstone', 'spa',
     ]);
     this.globeGroup.add(this.flightArcs);
 
@@ -920,7 +930,7 @@ class StoryGlobeController {
   }
 
   focusTrack(trackId, immediate = false) {
-    const geo = TRACK_GEO[trackId];
+    const geo = TRACK_GEO[trackId] || TRACK_GEO.lampa_kc2;
     if (!geo || this.disposed) return;
 
     const changed = this.activeTrackId !== trackId;
@@ -935,6 +945,9 @@ class StoryGlobeController {
     this.pinGroup.quaternion.copy(this._pinQuat);
     this.pinGroup.visible = true;
     this.hasPin = true;
+    if (this.pinBadge) {
+      this.pinBadge.innerHTML = `<span style="font-size:13px;line-height:1">📍</span><span>${geo.city} · ${geo.country}</span>`;
+    }
 
     // Trigger drop bounce when changing track
     if (changed || immediate) {
@@ -1029,6 +1042,29 @@ class StoryGlobeController {
 
       this.renderer.render(this.scene, this.camera);
 
+      // Update projected floating 📍 badge over the 3D pin head when facing camera
+      if (this.hasPin && this.pinBadge && this.canvas) {
+        this.globeGroup.updateMatrixWorld();
+        this._pinLabelVec.set(0, 0, 0.34);
+        this.pinBody.localToWorld(this._pinLabelVec);
+        this._pinWorldNorm.copy(this._pinLabelVec).sub(this.stageGroup.position).normalize();
+        this._camDir.copy(this.camera.position).sub(this._pinLabelVec).normalize();
+        const facing = this._pinWorldNorm.dot(this._camDir);
+        if (facing > 0.12) {
+          this._pinLabelVec.project(this.camera);
+          const w = this.canvas.clientWidth || window.innerWidth;
+          const h = this.canvas.clientHeight || window.innerHeight;
+          const sx = (this._pinLabelVec.x * 0.5 + 0.5) * w;
+          const sy = (-this._pinLabelVec.y * 0.5 + 0.5) * h;
+          this.pinBadge.style.display = 'inline-flex';
+          this.pinBadge.style.left = `${sx.toFixed(1)}px`;
+          this.pinBadge.style.top = `${(sy - 8).toFixed(1)}px`;
+          this.pinBadge.style.opacity = `${Math.min(1, (facing - 0.12) * 3.5).toFixed(2)}`;
+        } else {
+          this.pinBadge.style.display = 'none';
+        }
+      }
+
       if (this.isSoftwareGl) {
         this.timeoutId = window.setTimeout(() => {
           this.timeoutId = 0;
@@ -1085,6 +1121,7 @@ class StoryGlobeController {
     this.cloudTex?.dispose();
     this.pinGlowTex?.dispose();
     this.renderer?.dispose();
+    if (this.pinBadge?.parentNode) this.pinBadge.parentNode.removeChild(this.pinBadge);
     if (this.canvas?.parentNode) this.canvas.parentNode.removeChild(this.canvas);
   }
 }

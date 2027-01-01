@@ -3328,14 +3328,29 @@
     openCareerModal();
   }
 
-  function resetCareer() {
+  function resetCareerSilent() {
     state.career = createFreshCareer();
     state.activeCareerSession = null;
     window.__APEX_ENH_CAREER_ACTIVE__ = false;
     state.lastCareerReport = null;
     state.careerResetConfirm = false;
     saveCareer();
-    showToast('Gira Mundial reiniciada desde Nivel 0.');
+    try {
+      window.dispatchEvent(new CustomEvent('apex:team-changed', { detail: { team: getCareerTeam(state.career.teamId), racesLeft: state.career.contractRacesLeft } }));
+    } catch {}
+  }
+
+  function resetCareer() {
+    resetCareerSilent();
+    try {
+      if (typeof window.__APEX_RESET_STORY__ === 'function') {
+        window.__APEX_RESET_STORY__(true);
+      } else if (window.__APEX_STORY_CAMPAIGN_KEY__) {
+        localStorage.setItem(window.__APEX_STORY_CAMPAIGN_KEY__, JSON.stringify({ unlockedCount: 1, results: {} }));
+        window.dispatchEvent(new CustomEvent('apex:story-progress-changed', { detail: { unlockedCount: 1, results: {} } }));
+      }
+    } catch {}
+    showToast('Modo Historia reiniciado desde el Capítulo 1.');
     openCareerModal();
   }
 
@@ -4256,6 +4271,7 @@
     switchTeam: (teamId) => switchCareerTeam(teamId, 'none'),
     signTeam: (teamId) => signCareerContract(teamId, 'none'),
     openTeamPicker: openTeamPickerModal,
+    resetCareerSilent,
   };
 
   function openCareerModal() {
@@ -4436,7 +4452,7 @@
           <div style="display:flex;flex-direction:column;gap:5px">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
               <div style="font-size:10px;color:#94a3b8;font-weight:700;text-transform:uppercase">Calendario por dificultad (fácil → difícil)</div>
-              <span style="font-size:9.5px;color:#64748b">12 pistas · N1 a N6</span>
+              <span style="font-size:9.5px;color:#64748b">${WORLD_TOUR_CALENDAR.length} pistas · N1 a N6</span>
             </div>
             <div style="display:flex;flex-direction:column;gap:6px">${calendarHtml}</div>
           </div>
