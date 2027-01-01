@@ -1174,7 +1174,7 @@
     // Analog throttle & brake (digital fallback built in)
     const thr = readAnalogBinding(gp, bindings.throttle);
     const brk = readAnalogBinding(gp, bindings.brake);
-    const steer = applyDeadzone(gp.axes?.[0] || 0, 0.10);
+    const _ctrlDz = window.__APEX_CONTROLS__?.get?.().steerDeadzone; const steer = applyDeadzone(gp.axes?.[0] || 0, Number.isFinite(_ctrlDz) ? Math.max(0.04, _ctrlDz) : 0.10);
 
     if (eng.touchControls) {
       eng.touchControls.throttleAnalog = thr;

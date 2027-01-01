@@ -1,5 +1,29 @@
 (() => {
   'use strict';
+  const RENDER_ORIGIN = 'https://apex-karting-v2-1.onrender.com';
+  const _apexSameOrigin = (() => {
+    const h = (typeof location !== 'undefined' && location.hostname) || '';
+    return h === 'apex-karting-v2-1.onrender.com' || h === 'localhost';
+  })();
+  const APEX_API_BASE = window.__APEX_SERVER_CONFIG__?.apiBase ?? (_apexSameOrigin ? '' : RENDER_ORIGIN);
+  const APEX_WS_URL = window.__APEX_SERVER_CONFIG__?.wsUrl ?? (
+    _apexSameOrigin
+      ? `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`
+      : 'wss://apex-karting-v2-1.onrender.com/ws'
+  );
+  function apiUrl(path) {
+    if (typeof path !== 'string' || /^https?:\/\//i.test(path)) return path;
+    return `${APEX_API_BASE}${path.startsWith('/') ? path : '/' + path}`;
+  }
+  function setLoadingText(msg) {
+    if (typeof window.__APEX_SET_LOADING_TEXT__ === 'function') {
+      window.__APEX_SET_LOADING_TEXT__(msg);
+      return;
+    }
+    const el = document.getElementById('texto-carga');
+    if (el && typeof msg === 'string') el.textContent = msg;
+  }
+
 
   const STORAGE_PILOT = 'nombrePiloto';
   const STORAGE_KART_NUM = 'apexKartNumber';
@@ -100,6 +124,7 @@
     onlineRoom: null,
     onlineRoomsList: [],
     onlineStatus: 'offline', // 'offline' | 'connecting' | 'connected'
+    wsRetryTimer: null,
     onlineMode: 'race',
     onlineCircuit: 'valencia',
     onlineLaps: 3,
@@ -427,7 +452,8 @@
     }
     if (state.tiltZero === null) state.tiltZero = raw;
     const diff = raw - state.tiltZero;
-    const dead = 3.0;
+    const _dzCfg = window.__APEX_CONTROLS__?.get?.().steerDeadzone;
+    const dead = 2.0 + (Number.isFinite(_dzCfg) ? _dzCfg : 0.05) * 28.0;
     let val = 0;
     if (Math.abs(diff) > dead) {
       val = (diff - Math.sign(diff) * dead) / 22.0;
@@ -1895,7 +1921,7 @@
     try {
       for (const item of queue) {
         try {
-          const res = await fetch('/api/records', {
+          const res = await fetch(apiUrl('/api/records'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(item),
@@ -1935,7 +1961,7 @@
     }
     if (!isBrowserOnline()) return;
     try {
-      const res = await fetch(`/api/records?pilotName=${encodeURIComponent(name)}`);
+      const res = await fetch(apiUrl(`/api/records?pilotName=${encodeURIComponent(name)}`));
       if (!res.ok) return;
       const data = await res.json();
       if (data && data.offline) return;
@@ -1988,7 +2014,7 @@
       queuePendingRecord(body);
     } else {
       try {
-        const res = await fetch('/api/records', {
+        const res = await fetch(apiUrl('/api/records'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
@@ -2082,7 +2108,7 @@
     }
     if (!isBrowserOnline()) return;
     try {
-      const res = await fetch('/api/tracks', { cache: 'no-store' });
+      const res = await fetch(apiUrl('/api/tracks'), { cache: 'no-store' });
       if (!res.ok) return;
       const data = await res.json();
       if (data && data.offline) return;
@@ -4020,7 +4046,7 @@
 
   function showCareerNewsFlash(item, onDone) {
     if (!item) { if (onDone) onDone(); return; }
-    saveLatestNews(item);
+    saveLatestNews(item); if (window.__APEX_ENGINE__?.ceremonyActive || window.__APEX_ENGINE__?.phase === 'finished') { if (onDone) onDone(); return; }
     let bd = document.getElementById('apex-news-backdrop');
     if (!bd) {
       bd = document.createElement('div');
@@ -4743,7 +4769,7 @@
         const qs = cid === 'global'
           ? `/api/records?pilotName=${encodeURIComponent(state.pilotName || '')}`
           : `/api/records?circuitId=${encodeURIComponent(cid)}&pilotName=${encodeURIComponent(state.pilotName || '')}`;
-        const res = await fetch(qs, { cache: 'no-store' });
+        const res = await fetch(apiUrl(qs), { cache: 'no-store' });
         if (res.ok) {
           hadAnySource = true;
           const data = await res.json();
@@ -4905,7 +4931,7 @@
   async function checkCreatorSession() {
     try {
       const headers = state.creatorToken ? { Authorization: `Bearer ${state.creatorToken}` } : {};
-      const res = await fetch('/api/creator/me', { headers, credentials: 'include' });
+      const res = await fetch(apiUrl('/api/creator/me'), { headers, credentials: 'include' });
       const data = await res.json();
       if (data.authenticated) {
         state.creatorEmail = data.email || '';
@@ -4953,7 +4979,7 @@
       const err = bd.querySelector('#apex-c-err');
       err.textContent = '';
       try {
-        const res = await fetch('/api/creator/login', {
+        const res = await fetch(apiUrl('/api/creator/login'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
@@ -4985,7 +5011,7 @@
     }
     try {
       const headers = state.creatorToken ? { Authorization: `Bearer ${state.creatorToken}` } : {};
-      const res = await fetch('/api/download-game', { headers, credentials: 'include', cache: 'no-store' });
+      const res = await fetch(apiUrl('/api/download-game'), { headers, credentials: 'include', cache: 'no-store' });
       if (res.status === 401) {
         state.creatorToken = '';
         sessionStorage.removeItem(STORAGE_CREATOR_TOKEN);
@@ -5011,9 +5037,9 @@
       setTimeout(() => URL.revokeObjectURL(url), 60000);
 
       if (fbBar) {
-        const directHref = state.creatorToken
+        const directHref = apiUrl(state.creatorToken
           ? `/api/download-game?token=${encodeURIComponent(state.creatorToken)}`
-          : '/api/download-game';
+          : '/api/download-game');
         fbBar.style.display = 'flex';
         fbBar.innerHTML = `
           <span style="font-size:12px;color:#cbd5e1">Archivo listo (${(blob.size / 1048576).toFixed(2)} MB).</span>
@@ -5026,9 +5052,9 @@
       showToast('Descarga lista: apex-karting-3d.html');
     } catch {
       if (fbBar) {
-        const directHref = state.creatorToken
+        const directHref = apiUrl(state.creatorToken
           ? `/api/download-game?token=${encodeURIComponent(state.creatorToken)}`
-          : '/api/download-game';
+          : '/api/download-game');
         fbBar.style.display = 'flex';
         fbBar.innerHTML = `
           <span style="font-size:12px;color:#fca5a5">Descarga automática bloqueada.</span>
@@ -5478,7 +5504,7 @@
 
     bd.querySelector('#apex-c-dl').onclick = () => downloadGameHtml(bd);
     bd.querySelector('#apex-c-logout').onclick = async () => {
-      await fetch('/api/creator/logout', { method: 'POST', credentials: 'include' });
+      await fetch(apiUrl('/api/creator/logout'), { method: 'POST', credentials: 'include' });
       state.creatorToken = '';
       state.creatorEmail = '';
       sessionStorage.removeItem(STORAGE_CREATOR_TOKEN);
@@ -5495,7 +5521,7 @@
         b.onclick = async () => {
           const id = b.getAttribute('data-ed-del');
           const headers = state.creatorToken ? { Authorization: `Bearer ${state.creatorToken}` } : {};
-          const res = await fetch(`/api/tracks/${encodeURIComponent(id)}`, { method: 'DELETE', headers, credentials: 'include' });
+          const res = await fetch(apiUrl(`/api/tracks/${encodeURIComponent(id)}`), { method: 'DELETE', headers, credentials: 'include' });
           if (res.status === 401) {
             state.creatorToken = '';
             sessionStorage.removeItem(STORAGE_CREATOR_TOKEN);
@@ -5529,7 +5555,7 @@
         'Content-Type': 'application/json',
         ...(state.creatorToken ? { Authorization: `Bearer ${state.creatorToken}` } : {}),
       };
-      const res = await fetch('/api/tracks', {
+      const res = await fetch(apiUrl('/api/tracks'), {
         method: 'POST',
         headers,
         credentials: 'include',
@@ -5635,13 +5661,17 @@
 
   function ensureWs() {
     if (state.ws && (state.ws.readyState === 0 || state.ws.readyState === 1)) return state.ws;
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${location.host}/ws`);
+    const ws = new WebSocket(APEX_WS_URL);
     state.onlineStatus = 'connecting';
     state.ws = ws;
+    let openedOnce = false;
+    setLoadingText('Conectando al servidor...');
 
     ws.onopen = () => {
+      openedOnce = true;
+      if (state.wsRetryTimer) { clearTimeout(state.wsRetryTimer); state.wsRetryTimer = null; }
       state.onlineStatus = 'connected';
+      setLoadingText('');
       if (state.openModal === 'online') renderOnlineModal(getModalBackdrop());
     };
     ws.onmessage = (evt) => {
@@ -5704,17 +5734,33 @@
         setOnlineError(err?.message || 'Error procesando la respuesta del servidor online.', true);
       }
     };
+    const scheduleWsRetry = () => {
+      if (openedOnce || state.wsRetryTimer) return;
+      state.onlineStatus = 'connecting';
+      setLoadingText('Conectando al servidor...');
+      state.wsRetryTimer = setTimeout(() => {
+        state.wsRetryTimer = null;
+        if (!state.ws || (state.ws.readyState !== 0 && state.ws.readyState !== 1)) {
+          ensureWs();
+        }
+      }, 3000);
+      if (state.openModal === 'online') renderOnlineModal(getModalBackdrop());
+    };
     ws.onerror = () => {
-      state.onlineStatus = 'error';
-      if (state.onlineBusy || state.openModal === 'online') {
-        setOnlineError('No se pudo conectar al servidor online. Verifica tu conexión e inténtalo de nuevo.', true);
+      scheduleWsRetry();
+      if (state.onlineBusy) {
+        setOnlineError('Conectando al servidor...', false);
       }
     };
     ws.onclose = () => {
       const wasBusy = state.onlineBusy;
-      state.onlineStatus = 'offline';
       state.ws = null;
       disableVoiceChat(true);
+      if (!openedOnce) {
+        scheduleWsRetry();
+        return;
+      }
+      state.onlineStatus = 'offline';
       if (wasBusy) {
         setOnlineError('Se perdió la conexión con el servidor online. Intenta de nuevo.', true);
       } else if (state.openModal === 'online') {
@@ -5785,7 +5831,7 @@
       return;
     }
     try {
-      const res = await fetch('/api/online/rooms', { cache: 'no-store' });
+      const res = await fetch(apiUrl('/api/online/rooms'), { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         state.onlineRoomsList = Array.isArray(data.rooms) ? data.rooms : [];
@@ -6264,7 +6310,7 @@
     const statusText = state.onlineStatus === 'connected'
       ? 'Conectado'
       : state.onlineStatus === 'connecting'
-        ? 'Conectando...'
+        ? 'Conectando al servidor...'
         : state.onlineStatus === 'error'
           ? 'Sin conexión'
           : 'Desconectado';
@@ -6857,7 +6903,7 @@
       dispatchUtteranceFallback(line, token, false);
     };
 
-    const url = `/api/tts?lang=es-MX&text=${encodeURIComponent(line.slice(0, 180))}`;
+    const url = apiUrl(`/api/tts?lang=es-MX&text=${encodeURIComponent(line.slice(0, 180))}`);
     el.onended = () => {
       if (token !== radioPlayToken) return;
       playRadioChirp('close');

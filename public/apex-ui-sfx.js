@@ -199,7 +199,7 @@
     if (engMuted) return;
     if (!canPlay(false)) return;
     if (isGo) {
-      tone({ freq: 920, freqEnd: 940, type: 'sine', duration: 0.48, delay: 0, gain: 0.95, attack: 0.008, countdownBoost: true });
+      tone({ freq: 920, freqEnd: 940, type: 'sine', duration: 0.74, delay: 0, gain: 0.96, attack: 0.008, countdownBoost: true });
       tone({ freq: 1380, freqEnd: 1400, type: 'triangle', duration: 0.34, delay: 0, gain: 0.26, attack: 0.01, filterHz: 3200, countdownBoost: true });
     } else {
       tone({ freq: 460, freqEnd: 452, type: 'sine', duration: 0.15, delay: 0, gain: 0.88, attack: 0.008, countdownBoost: true });
@@ -364,6 +364,25 @@
       muteBtn.classList.toggle('active', !prefs.muted);
       muteBtn.setAttribute('aria-pressed', prefs.muted ? 'true' : 'false');
     }
+    const cApi = window.__APEX_CONTROLS__;
+    if (cApi) {
+      const cs = cApi.get();
+      const sEl = document.getElementById('apex-ctrl-sens');
+      const sVal = document.getElementById('apex-ctrl-sens-val');
+      const dEl = document.getElementById('apex-ctrl-deadzone');
+      const dVal = document.getElementById('apex-ctrl-deadzone-val');
+      if (sEl && Math.abs(Number(sEl.value) - cs.steerSensitivity) > 0.01) sEl.value = cs.steerSensitivity.toFixed(1);
+      if (sVal) sVal.textContent = cApi.formatSens(cs.steerSensitivity);
+      const dzPct = Math.round(cs.steerDeadzone * 100);
+      if (dEl && Math.abs(Number(dEl.value) - dzPct) >= 1) dEl.value = String(dzPct);
+      if (dVal) dVal.textContent = dzPct + '%';
+      document.querySelectorAll('[data-apex-sens-preset]').forEach((btn) => {
+        const pv = Number(btn.getAttribute('data-apex-sens-preset'));
+        const active = Math.abs(pv - cs.steerSensitivity) < 0.05;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+    }
     const qApi = window.__APEX_QUALITY__;
     const qInfo = document.getElementById('apex-quality-info');
     if (qApi) {
@@ -423,6 +442,30 @@
           </div>
         </div>
 
+        <div class="apex-sfx-card" id="apex-ctrl-card">
+          <div class="apex-sfx-row">
+            <div>
+              <div style="font-size:13px;font-weight:700;color:#fff">Sensibilidad de dirección</div>
+              <div style="font-size:11px;color:#94a3b8">Afecta teclado, táctil, inclinación y mando</div>
+            </div>
+            <span id="apex-ctrl-sens-val" style="font-family:'JetBrains Mono',monospace;font-size:14px;font-weight:800;color:#facc15;min-width:54px;text-align:right">1,0x</span>
+          </div>
+          <input id="apex-ctrl-sens" class="apex-sfx-slider" type="range" min="0.5" max="2.0" step="0.1" value="1.0" aria-label="Sensibilidad de dirección" />
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px">
+            <button type="button" class="apex-sfx-btn" data-apex-sens-preset="0.7" data-sfx-role="tick">Suave (0,7)</button>
+            <button type="button" class="apex-sfx-btn active" data-apex-sens-preset="1.0" data-sfx-role="tick">Normal (1,0)</button>
+            <button type="button" class="apex-sfx-btn" data-apex-sens-preset="1.5" data-sfx-role="tick">Ágil (1,5)</button>
+          </div>
+          <div class="apex-sfx-row" style="margin-top:12px">
+            <div>
+              <div style="font-size:12px;font-weight:700;color:#e2e8f0">Zona muerta</div>
+              <div style="font-size:10px;color:#94a3b8">Evita desvíos leves cuando no tocas nada</div>
+            </div>
+            <span id="apex-ctrl-deadzone-val" style="font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:700;color:#cbd5e1;min-width:44px;text-align:right">5%</span>
+          </div>
+          <input id="apex-ctrl-deadzone" class="apex-sfx-slider" type="range" min="0" max="25" step="1" value="5" aria-label="Zona muerta de dirección" />
+          <button type="button" class="apex-sfx-btn" id="apex-ctrl-test-btn" data-sfx-role="confirm" style="width:100%;margin-top:10px;background:rgba(250,204,21,0.14);border-color:rgba(250,204,21,0.55);color:#fde047;font-weight:800">Probar en vuelta libre</button>
+        </div>
         <div class="apex-sfx-card">
           <div class="apex-sfx-row" style="margin-bottom:8px">
             <div>
@@ -491,6 +534,40 @@
       });
     });
     window.addEventListener('apex:quality-changed', syncSettingsDom);
+    window.addEventListener('apex:controls-changed', syncSettingsDom);
+    const sensSlider = bd.querySelector('#apex-ctrl-sens');
+    if (sensSlider) {
+      sensSlider.addEventListener('input', () => {
+        unlock();
+        window.__APEX_CONTROLS__?.set({ steerSensitivity: Number(sensSlider.value) });
+        syncSettingsDom();
+      });
+    }
+    const dzSlider = bd.querySelector('#apex-ctrl-deadzone');
+    if (dzSlider) {
+      dzSlider.addEventListener('input', () => {
+        unlock();
+        window.__APEX_CONTROLS__?.set({ steerDeadzone: Number(dzSlider.value) / 100 });
+        syncSettingsDom();
+      });
+    }
+    bd.querySelectorAll('[data-apex-sens-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        unlock();
+        const pv = Number(btn.getAttribute('data-apex-sens-preset'));
+        window.__APEX_CONTROLS__?.set({ steerSensitivity: pv });
+        syncSettingsDom();
+        playTick();
+      });
+    });
+    const testBtn = bd.querySelector('#apex-ctrl-test-btn');
+    if (testBtn) {
+      testBtn.addEventListener('click', () => {
+        unlock();
+        playConfirm();
+        window.__APEX_CONTROLS__?.startTestLap?.();
+      });
+    }
 
     bd.querySelectorAll('[data-sfx-test]').forEach((btn) => {
       btn.setAttribute('data-sfx-role', 'silent');
@@ -937,6 +1014,290 @@
     if (!gpRafId) gpRafId = requestAnimationFrame(pollGamepads);
   }
 
+  // Shared steering sensitivity & deadzone preferences (instant apply + localStorage)
+  (function initApexControls() {
+    const CTRL_KEY = 'apex_karting_controls_v1';
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    function load() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(CTRL_KEY) || '{}');
+        const sens = Number(raw.steerSensitivity);
+        const dz = Number(raw.steerDeadzone);
+        return {
+          steerSensitivity: Number.isFinite(sens) ? Math.round(clamp(sens, 0.5, 2.0) * 10) / 10 : 1.0,
+          steerDeadzone: Number.isFinite(dz) ? Math.round(clamp(dz, 0, 0.25) * 100) / 100 : 0.05,
+        };
+      } catch {
+        return { steerSensitivity: 1.0, steerDeadzone: 0.05 };
+      }
+    }
+    let state = load();
+    function persist() {
+      try { localStorage.setItem(CTRL_KEY, JSON.stringify(state)); } catch {}
+    }
+    function formatSens(v) {
+      const n = Number.isFinite(v) ? clamp(v, 0.5, 2.0) : 1.0;
+      return n.toFixed(1).replace('.', ',') + 'x';
+    }
+    function applyDeadzone(raw, customDz) {
+      const dz = Number.isFinite(customDz) ? clamp(customDz, 0, 0.4) : state.steerDeadzone;
+      const abs = Math.abs(raw);
+      if (abs <= dz) return 0;
+      return Math.sign(raw) * ((abs - dz) / Math.max(0.05, 1 - dz));
+    }
+    function set(partial) {
+      if (!partial || typeof partial !== 'object') return { ...state };
+      if (partial.steerSensitivity !== undefined && Number.isFinite(Number(partial.steerSensitivity))) {
+        state.steerSensitivity = Math.round(clamp(Number(partial.steerSensitivity), 0.5, 2.0) * 10) / 10;
+      }
+      if (partial.steerDeadzone !== undefined && Number.isFinite(Number(partial.steerDeadzone))) {
+        state.steerDeadzone = Math.round(clamp(Number(partial.steerDeadzone), 0, 0.25) * 100) / 100;
+      }
+      persist();
+      window.dispatchEvent(new CustomEvent('apex:controls-changed', { detail: { ...state } }));
+      return { ...state };
+    }
+    let returnPill = null;
+    let testReturnCtx = null;
+    function removeReturnPill() {
+      if (returnPill && returnPill.parentNode) returnPill.parentNode.removeChild(returnPill);
+      returnPill = null;
+    }
+    function endTestLap(reopenSettings = true) {
+      removeReturnPill();
+      const ctx = testReturnCtx;
+      testReturnCtx = null;
+      const eng = window.__APEX_ENGINE__;
+      if (eng) {
+        eng._isControlsTest = false;
+        if (ctx && ctx.fromPhase && ctx.fromPhase !== 'menu' && ctx.savedSettings) {
+          eng.settings = { ...ctx.savedSettings };
+          eng.returnToMenu?.();
+        } else {
+          eng.returnToMenu?.();
+        }
+      }
+      if (reopenSettings) {
+        setTimeout(() => { try { openSettingsModal(); } catch {} }, 120);
+      }
+    }
+    function showReturnPill() {
+      removeReturnPill();
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.id = 'apex-ctrl-return-btn';
+      el.setAttribute('data-sfx-role', 'back');
+      el.style.cssText = 'position:fixed;top:14px;right:14px;z-index:9998;display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:12px;border:1px solid rgba(250,204,21,0.65);background:rgba(11,14,20,0.92);color:#fde047;font-family:"Plus Jakarta Sans",sans-serif;font-size:12px;font-weight:800;box-shadow:0 8px 24px rgba(0,0,0,0.45);cursor:pointer;backdrop-filter:blur(8px);';
+      const updateText = () => {
+        const s = formatSens(state.steerSensitivity);
+        el.innerHTML = '<span>Prueba · ' + s + '</span><span style="padding:2px 7px;border-radius:6px;background:#facc15;color:#0b0e14;font-weight:900">Volver</span>';
+      };
+      updateText();
+      el.addEventListener('click', () => endTestLap(true));
+      document.body.appendChild(el);
+      returnPill = el;
+    }
+    function startTestLap() {
+      const eng = window.__APEX_ENGINE__;
+      if (!eng || !eng.startRace) return;
+      const fromPhase = eng.phase || 'menu';
+      testReturnCtx = { fromPhase, savedSettings: eng.settings ? { ...eng.settings } : null };
+      const prev = eng.settings || {};
+      const testSettings = {
+        ...prev,
+        circuitId: prev.circuitId || 'lampa_kc2',
+        lighting: prev.lighting || 'day',
+        difficulty: prev.difficulty || 'amateur',
+        chassisBodyId: prev.chassisBodyId || 'classic',
+        transmission: prev.transmission || 'auto',
+        mode: 'timeTrial',
+        laps: 1,
+        useQualifying: false,
+        aiCount: 0,
+      };
+      closeSettingsModal(false);
+      eng._isControlsTest = true;
+      eng.startRace(testSettings);
+      // Skip aerial flyover for instant feel-test launch
+      if (eng.flyoverActive) eng.skipFlyover?.();
+      showReturnPill();
+    }
+    window.__APEX_CONTROLS__ = {
+      get: () => ({ ...state }),
+      set,
+      formatSens,
+      applyDeadzone,
+      startTestLap,
+      endTestLap,
+      isTestActive: () => !!testReturnCtx,
+    };
+    window.addEventListener('apex:controls-changed', () => {
+      if (returnPill) {
+        returnPill.innerHTML = '<span>Prueba · ' + formatSens(state.steerSensitivity) + '</span><span style="padding:2px 7px;border-radius:6px;background:#facc15;color:#0b0e14;font-weight:900">Volver</span>';
+      }
+    });
+  })();
+
+  // === Podium Ceremony Procedural Audio (Crowd, Airhorn, Trophy, Fireworks, Coins, Unlock) ===
+  function _getNoiseBuf(c, dur = 1.6) {
+    const sr = c.sampleRate;
+    const buf = c.createBuffer(1, Math.floor(sr * dur), sr);
+    const d = buf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < d.length; i++) {
+      const w = Math.random() * 2 - 1;
+      last = (last + 0.04 * w) / 1.04;
+      d[i] = last * 3.0;
+    }
+    return buf;
+  }
+  function _sfxAllowed() {
+    if (window.__APEX_ENGINE__?.audio?.muted) return false;
+    return true;
+  }
+  function playCrowdCheer(intensity = 0.75, duration = 2.6) {
+    if (!_sfxAllowed()) return;
+    unlock();
+    const c = getAudioCtx();
+    if (!c || c.state !== 'running') return;
+    try {
+      const t = c.currentTime;
+      const src = c.createBufferSource();
+      src.buffer = _getNoiseBuf(c, duration + 0.2);
+      const bp = c.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(720, t);
+      bp.frequency.exponentialRampToValueAtTime(1180, t + duration * 0.35);
+      bp.frequency.exponentialRampToValueAtTime(640, t + duration);
+      bp.Q.value = 0.65;
+      const g = c.createGain();
+      const peak = Math.min(0.32, Math.max(0.06, intensity * 0.24));
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(peak, t + 0.35);
+      g.gain.setValueAtTime(peak * 0.85, t + duration * 0.65);
+      g.gain.exponentialRampToValueAtTime(0.001, t + duration);
+      src.connect(bp); bp.connect(g); g.connect(c.destination);
+      src.start(t); src.stop(t + duration + 0.05);
+    } catch {}
+  }
+  function playAirhorn() {
+    if (!_sfxAllowed()) return;
+    unlock();
+    const c = getAudioCtx();
+    if (!c || c.state !== 'running') return;
+    try {
+      const t = c.currentTime;
+      [0, 0.26].forEach((off, idx) => {
+        const dur = idx === 1 ? 0.52 : 0.19;
+        [349.23, 440, 523.25].forEach((f) => {
+          const o = c.createOscillator();
+          const fl = c.createBiquadFilter();
+          const g = c.createGain();
+          o.type = 'sawtooth';
+          o.frequency.setValueAtTime(f * 0.99, t + off);
+          o.frequency.linearRampToValueAtTime(f, t + off + 0.04);
+          fl.type = 'lowpass'; fl.frequency.value = 1850;
+          g.gain.setValueAtTime(0.001, t + off);
+          g.gain.linearRampToValueAtTime(0.045, t + off + 0.02);
+          g.gain.exponentialRampToValueAtTime(0.001, t + off + dur);
+          o.connect(fl); fl.connect(g); g.connect(c.destination);
+          o.start(t + off); o.stop(t + off + dur + 0.02);
+        });
+      });
+    } catch {}
+  }
+  function playTrophyLift() {
+    if (!_sfxAllowed()) return;
+    unlock();
+    const c = getAudioCtx();
+    if (!c || c.state !== 'running') return;
+    try {
+      const t = c.currentTime;
+      // Triumphant brassy fanfare chord swell (C4-E4-G4-C5-E5)
+      const notes = [261.63, 329.63, 392.0, 523.25, 659.25];
+      notes.forEach((f, i) => {
+        const o = c.createOscillator();
+        const fl = c.createBiquadFilter();
+        const g = c.createGain();
+        o.type = i < 2 ? 'triangle' : 'sawtooth';
+        o.frequency.setValueAtTime(f, t + i * 0.055);
+        fl.type = 'lowpass';
+        fl.frequency.setValueAtTime(900, t + i * 0.055);
+        fl.frequency.exponentialRampToValueAtTime(2800, t + i * 0.055 + 0.45);
+        g.gain.setValueAtTime(0.001, t + i * 0.055);
+        g.gain.linearRampToValueAtTime(i < 2 ? 0.085 : 0.048, t + i * 0.055 + 0.08);
+        g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.055 + 1.55);
+        o.connect(fl); fl.connect(g); g.connect(c.destination);
+        o.start(t + i * 0.055); o.stop(t + i * 0.055 + 1.6);
+      });
+      playCrowdCheer(0.95, 2.8);
+    } catch {}
+  }
+  function playFireworkPop() {
+    if (!_sfxAllowed()) return;
+    const c = getAudioCtx();
+    if (!c || c.state !== 'running') return;
+    try {
+      const t = c.currentTime;
+      const o = c.createOscillator();
+      const og = c.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(140, t);
+      o.frequency.exponentialRampToValueAtTime(36, t + 0.18);
+      og.gain.setValueAtTime(0.14, t);
+      og.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      o.connect(og); og.connect(c.destination);
+      o.start(t); o.stop(t + 0.24);
+      const ns = c.createBufferSource();
+      ns.buffer = _getNoiseBuf(c, 0.45);
+      const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1600;
+      const ng = c.createGain();
+      ng.gain.setValueAtTime(0.08, t + 0.02);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+      ns.connect(hp); hp.connect(ng); ng.connect(c.destination);
+      ns.start(t + 0.02); ns.stop(t + 0.45);
+    } catch {}
+  }
+  function playCoinTick(step = 0) {
+    if (!_sfxAllowed()) return;
+    const c = getAudioCtx();
+    if (!c || c.state !== 'running') return;
+    try {
+      const t = c.currentTime;
+      const base = 980 + Math.min(12, step) * 42;
+      const o = c.createOscillator();
+      const g = c.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(base, t);
+      o.frequency.setValueAtTime(base * 1.25, t + 0.032);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.055, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+      o.connect(g); g.connect(c.destination);
+      o.start(t); o.stop(t + 0.12);
+    } catch {}
+  }
+  function playUnlockChime() {
+    if (!_sfxAllowed()) return;
+    unlock();
+    const c = getAudioCtx();
+    if (!c || c.state !== 'running') return;
+    try {
+      const t = c.currentTime;
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+        const o = c.createOscillator();
+        const g = c.createGain();
+        o.type = 'triangle';
+        o.frequency.setValueAtTime(f, t + i * 0.09);
+        g.gain.setValueAtTime(0.001, t + i * 0.09);
+        g.gain.linearRampToValueAtTime(0.11, t + i * 0.09 + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.09 + 0.65);
+        o.connect(g); g.connect(c.destination);
+        o.start(t + i * 0.09); o.stop(t + i * 0.09 + 0.68);
+      });
+    } catch {}
+  }
+
   window.__APEX_UI_SFX__ = {
     getPrefs: () => ({ ...prefs }),
     setVolume,
@@ -952,6 +1313,12 @@
     playConnect,
     openSettingsModal,
     closeSettingsModal,
+    playCrowdCheer,
+    playAirhorn,
+    playTrophyLift,
+    playFireworkPop,
+    playCoinTick,
+    playUnlockChime,
   };
 
   if (document.readyState === 'loading') {
